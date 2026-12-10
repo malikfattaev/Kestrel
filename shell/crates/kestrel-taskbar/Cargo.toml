@@ -13,7 +13,7 @@ gio-unix = "0.22"
 glib-unix = "0.22"
 kestrel-style.workspace = true
 kestrel-wayfire.workspace = true
-roxmltree = "0.21"
+kestrel-xkb.workspace = true
 serde_json.workspace = true
 wayland-client = "0.31"
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
