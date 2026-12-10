@@ -31,7 +31,7 @@ fn kind(name: &str) -> (&'static str, &'static str) {
     if name.starts_with("wl") {
         ("Wi-Fi", "network-wireless-signal-excellent-symbolic")
     } else {
-        ("Ethernet", "network-wired-activated-symbolic")
+        ("Ethernet", "globe-symbolic")
     }
 }
 
