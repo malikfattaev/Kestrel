@@ -1,11 +1,16 @@
 //! Open windows, tracked through the wlr foreign toplevel protocol, so the taskbar can mark
-//! running and focused apps, and switch to an app's window or minimize it as on Windows.
+//! running and focused apps, switch to an app's window or minimize it as on Windows, and
+//! have windows minimize into their app's button.
 
 use std::cell::RefCell;
 use std::os::fd::{AsFd, AsRawFd};
 use std::rc::Rc;
 
+use gdk4_wayland::prelude::*;
+use gdk4_wayland::{WaylandDisplay, WaylandSurface};
 use gtk::glib::{ControlFlow, IOCondition};
+use gtk::prelude::*;
+use wayland_client::backend::WaylandError;
 use wayland_client::protocol::{wl_registry, wl_seat::WlSeat};
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, event_created_child};
 use wayland_protocols_wlr::foreign_toplevel::v1::client::{
@@ -45,8 +50,14 @@ struct Window {
 
 impl Windows {
     /// Connects to the compositor; None if it does not offer the protocol.
+    ///
+    /// Shares GTK's connection: minimize targets are rectangles on the taskbar's surface,
+    /// which belongs to it.
     pub fn connect() -> Option<Rc<Self>> {
-        let connection = Connection::connect_to_env().ok()?;
+        let display = gtk::gdk::Display::default()?
+            .downcast::<WaylandDisplay>()
+            .ok()?;
+        let connection = Connection::from_backend(display.wl_display()?.backend().upgrade()?);
         let mut queue = connection.new_event_queue();
         connection.display().get_registry(&queue.handle(), ());
 
@@ -127,13 +138,51 @@ impl Windows {
         true
     }
 
+    /// Makes the app's windows minimize into `widget`, such as its taskbar button.
+    pub fn minimize_into(&self, widget: &impl IsA<gtk::Widget>, matches: impl Fn(&str) -> bool) {
+        let Some(native) = widget.native() else {
+            return;
+        };
+        let Some(surface) = native
+            .surface()
+            .and_downcast::<WaylandSurface>()
+            .and_then(|surface| surface.wl_surface())
+        else {
+            return;
+        };
+        let Some(bounds) = widget.compute_bounds(&native) else {
+            return;
+        };
+        let (offset_x, offset_y) = native.surface_transform();
+        for window in self.state.borrow().windows.iter() {
+            if matches(&window.app_id) {
+                window.handle.set_rectangle(
+                    &surface,
+                    (f64::from(bounds.x()) + offset_x).round() as i32,
+                    (f64::from(bounds.y()) + offset_y).round() as i32,
+                    bounds.width().round() as i32,
+                    bounds.height().round() as i32,
+                );
+            }
+        }
+        if let Err(err) = self.connection.flush() {
+            eprintln!("kestrel-taskbar: wayland flush failed: {err}");
+        }
+    }
+
     fn dispatch(&self) -> ControlFlow {
         let mut queue = self.queue.borrow_mut();
-        if let Some(guard) = queue.prepare_read()
-            && let Err(err) = guard.read()
-        {
-            eprintln!("kestrel-taskbar: lost the window list: {err}");
-            return ControlFlow::Break;
+        // GTK reads the shared socket too, often first; then the events already wait in
+        // this queue and there is nothing left to read.
+        if let Some(guard) = queue.prepare_read() {
+            match guard.read() {
+                Ok(_) => {}
+                Err(WaylandError::Io(err)) if err.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(err) => {
+                    eprintln!("kestrel-taskbar: lost the window list: {err}");
+                    return ControlFlow::Break;
+                }
+            }
         }
         if let Err(err) = queue.dispatch_pending(&mut self.state.borrow_mut()) {
             eprintln!("kestrel-taskbar: lost the window list: {err}");

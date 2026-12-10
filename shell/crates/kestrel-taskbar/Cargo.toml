@@ -7,6 +7,7 @@ edition.workspace = true
 [dependencies]
 gtk.workspace = true
 gtk4-layer-shell.workspace = true
+gdk4-wayland = { version = "0.11", features = ["wayland_crate"] }
 gio-unix = "0.22"
 glib-unix = "0.22"
 kestrel-style.workspace = true

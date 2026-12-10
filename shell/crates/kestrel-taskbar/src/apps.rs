@@ -137,6 +137,18 @@ impl Apps {
             set_class(&app.button, "running", windows.is_open(owns));
             set_class(&app.button, "active", windows.is_active(owns));
         }
+        // Once the buttons have their places.
+        let apps = Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            let Some(apps) = apps.upgrade() else {
+                return;
+            };
+            if let Some(windows) = &apps.windows {
+                for app in apps.buttons.borrow().iter() {
+                    windows.minimize_into(&app.button, |window| owns(&app.app, window));
+                }
+            }
+        });
     }
 
     /// An app icon: switches to the app's window, minimizes it if already in front, or

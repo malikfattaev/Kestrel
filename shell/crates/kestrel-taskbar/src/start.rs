@@ -26,6 +26,18 @@ pub fn button(windows: Option<Rc<Windows>>) -> Button {
 
     let button = Button::builder().child(&icon).tooltip_text("Files").build();
     button.add_css_class("start");
+    if let Some(windows) = &windows {
+        // The file manager's windows minimize into the start button.
+        windows.connect_changed(glib::clone!(
+            #[weak]
+            button,
+            move |windows| {
+                if let Some(file_manager) = file_manager() {
+                    windows.minimize_into(&button, |window| owns(&file_manager, window));
+                }
+            }
+        ));
+    }
     button.connect_clicked(move |_| {
         let file_manager = file_manager();
         if let (Some(windows), Some(file_manager)) = (&windows, &file_manager)
