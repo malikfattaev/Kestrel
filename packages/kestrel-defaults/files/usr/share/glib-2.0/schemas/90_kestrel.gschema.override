@@ -7,6 +7,8 @@ icon-theme='Papirus-Dark'
 cursor-theme='Adwaita'
 cursor-size=24
 color-scheme='prefer-dark'
+# GTK 3 apps take the libadwaita look from adw-gtk-theme.
+gtk-theme='adw-gtk3-dark'
 accent-color='blue'
 font-antialiasing='grayscale'
 font-hinting='slight'
