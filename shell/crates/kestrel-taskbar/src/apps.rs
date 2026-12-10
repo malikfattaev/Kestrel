@@ -226,7 +226,6 @@ impl Apps {
         pinning.append(Some(label), Some("app.toggle-pin"));
         model.append_section(None, &pinning);
         let menu = PopoverMenu::from_model(Some(&model));
-        kestrel_style::fade_in(&menu);
         menu.set_parent(&button);
         menu.set_has_arrow(false);
         menu.set_position(PositionType::Top);

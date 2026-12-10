@@ -999,7 +999,6 @@ fn item_menu_model(single: bool) -> gio::Menu {
 
 fn menu_popover(model: &gio::Menu, parent: &GBox) -> PopoverMenu {
     let popover = PopoverMenu::from_model(Some(model));
-    kestrel_style::fade_in(&popover);
     popover.set_parent(parent);
     popover.set_has_arrow(false);
     popover.set_position(PositionType::Bottom);
