@@ -1,0 +1,42 @@
+# Kestrel window theme for labwc
+border.width: 1
+padding.height: 7
+window.label.text.justify: center
+window.titlebar.padding.width: 6
+
+# Title bars match the dark header bars of GTK apps.
+window.active.border.color: #2e2e32
+window.inactive.border.color: #242428
+window.active.title.bg.color: #2e2e32
+window.inactive.title.bg.color: #242428
+window.active.label.text.color: #e6e9ef
+window.inactive.label.text.color: #7d869a
+
+# Traffic-light buttons: the svg images in this directory, same as GTK apps (gtk.css).
+window.button.width: 20
+window.button.height: 20
+window.button.spacing: 2
+
+menu.border.width: 1
+menu.border.color: #2b3445
+menu.items.bg.color: #1f2633
+menu.items.text.color: #e6e9ef
+menu.items.active.bg.color: #9db7ff
+menu.items.active.text.color: #11131a
+menu.separator.color: #2b3445
+
+osd.bg.color: #1f2633
+osd.border.color: #2b3445
+osd.label.text.color: #e6e9ef
+
+# Snap preview shown while dragging a window to a screen edge
+snapping.overlay.region.bg.enabled: yes
+snapping.overlay.region.bg.color: #9db7ff33
+snapping.overlay.region.border.enabled: yes
+snapping.overlay.region.border.width: 2
+snapping.overlay.region.border.color: #9db7ff
+snapping.overlay.edge.bg.enabled: yes
+snapping.overlay.edge.bg.color: #9db7ff33
+snapping.overlay.edge.border.enabled: yes
+snapping.overlay.edge.border.width: 2
+snapping.overlay.edge.border.color: #9db7ff
