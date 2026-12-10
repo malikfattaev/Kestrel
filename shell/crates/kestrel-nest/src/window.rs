@@ -23,7 +23,7 @@ const SCHEMA: &str = "org.kestrel.Nest";
 const PROGRESS_TICK: Duration = Duration::from_millis(100);
 /// Keys that act on the items, only while the items have focus, so typing in a field
 /// never trashes a file.
-const ITEM_KEYS: [(&str, &str); 15] = [
+const ITEM_KEYS: [(&str, &str); 14] = [
     ("Delete", "win.trash"),
     ("KP_Delete", "win.trash"),
     ("<Shift>Delete", "win.delete"),
@@ -38,7 +38,6 @@ const ITEM_KEYS: [(&str, &str); 15] = [
     ("<Control>i", "win.properties"),
     ("<Control>Return", "win.open-new-window"),
     ("<Control>o", "win.open"),
-    ("Escape", "win.stop-search"),
 ];
 
 pub struct Window {
@@ -399,6 +398,14 @@ impl Window {
 
         // The search field takes typing from anywhere in the window.
         self.search.set_key_capture_widget(Some(&self.window));
+        // Escape leaves a search wherever the keyboard is: with nothing found, it is not
+        // among the items.
+        let shortcuts = gtk::ShortcutController::new();
+        shortcuts.add_shortcut(gtk::Shortcut::new(
+            gtk::ShortcutTrigger::parse_string("Escape"),
+            Some(gtk::NamedAction::new("win.stop-search")),
+        ));
+        self.window.add_controller(shortcuts);
         let weak = Rc::downgrade(self);
         self.search.connect_search_changed(move |search| {
             if let Some(window) = weak.upgrade() {
