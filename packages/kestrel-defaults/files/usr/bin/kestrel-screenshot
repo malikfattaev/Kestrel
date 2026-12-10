@@ -1,0 +1,33 @@
+#!/bin/sh
+# Kestrel screenshots. `kestrel-screenshot` takes the whole screen; `kestrel-screenshot
+# --area` takes the part dragged over, or the display clicked. The picture is saved to
+# Pictures/Screenshots and put on the clipboard, and a notification shows it.
+set -eu
+
+geometry=
+if [ "${1:-}" = --area ]; then
+  # Escape gives up.
+  geometry=$(slurp -o -b '#11131a66' -c '#9db7ffff' -s '#9db7ff22' -B '#00000000' -w 2) || exit 0
+fi
+
+folder="$(xdg-user-dir PICTURES)/Screenshots"
+mkdir -p "$folder"
+name="Screenshot $(date '+%Y-%m-%d %H-%M-%S')"
+file="$folder/$name.png"
+n=2
+while [ -e "$file" ]; do
+  file="$folder/$name ($n).png"
+  n=$((n + 1))
+done
+
+grim ${geometry:+-g "$geometry"} "$file"
+# wl-copy stays behind to hand the picture over; it keeps none of the caller's output.
+wl-copy --type image/png <"$file" >/dev/null 2>&1
+
+# The path as a GVariant string: backslashes and quotes escaped.
+path=$(printf '%s' "$file" | sed "s/\\\\/\\\\\\\\/g; s/'/\\\\'/g")
+gdbus call --session --dest org.freedesktop.Notifications \
+  --object-path /org/freedesktop/Notifications \
+  --method org.freedesktop.Notifications.Notify -- \
+  Screenshot 0 '' 'Screenshot Saved' 'Saved to Pictures and copied to the clipboard.' \
+  '[]' "{'image-path': <'$path'>}" -1 >/dev/null || true
