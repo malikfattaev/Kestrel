@@ -1,0 +1,49 @@
+/* Kestrel window controls: macOS-style traffic lights, the same in every GTK app.
+ * Apps without a header bar (and Firefox, see policies.json) get them from the labwc
+ * theme (themes/Kestrel).
+ * The buttons stretch to the header bar's height, so the circle is drawn on the icon. */
+
+@define-color kestrel_close #f27a7a;
+@define-color kestrel_minimize #f2c46d;
+@define-color kestrel_maximize #85cf8f;
+@define-color kestrel_control_idle #4b4e58;
+
+windowcontrols {
+  border-spacing: 8px;
+}
+
+windowcontrols > button {
+  background: none;
+  border: none;
+  box-shadow: none;
+  margin: 0;
+  min-width: 0;
+  padding: 0;
+}
+
+windowcontrols > button > image {
+  border-radius: 999px;
+  box-shadow: none;
+  /* Glyphs show only while the pointer is over the controls. */
+  color: transparent;
+  padding: 2px;
+  -gtk-icon-size: 9px;
+}
+
+windowcontrols:hover > button > image {
+  color: rgba(0, 0, 0, 0.55);
+}
+
+windowcontrols > button.close > image { background: @kestrel_close; }
+windowcontrols > button.minimize > image { background: @kestrel_minimize; }
+windowcontrols > button.maximize > image { background: @kestrel_maximize; }
+
+/* Inactive windows: grey until hovered. */
+windowcontrols > button:backdrop > image { background: @kestrel_control_idle; }
+windowcontrols:hover > button.close > image { background: @kestrel_close; }
+windowcontrols:hover > button.minimize > image { background: @kestrel_minimize; }
+windowcontrols:hover > button.maximize > image { background: @kestrel_maximize; }
+
+windowcontrols > button:active > image {
+  filter: brightness(0.85);
+}
