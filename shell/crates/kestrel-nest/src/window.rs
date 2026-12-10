@@ -86,6 +86,11 @@ impl Tab {
     }
 }
 
+thread_local! {
+    /// The windows open, to hand a tab from one to another.
+    static WINDOWS: RefCell<Vec<Weak<Window>>> = RefCell::default();
+}
+
 /// Opens a window showing a folder.
 pub fn open_folder(app: &adw::Application, folder: &gio::File) -> Rc<Window> {
     let window = Window::new(app, Location::Folder(folder.clone()));
@@ -255,6 +260,10 @@ impl Window {
         this.apps.connect();
         this.connect();
         this.add_tab(location, true);
+        WINDOWS.with_borrow_mut(|windows| {
+            windows.retain(|window| window.strong_count() > 0);
+            windows.push(Rc::downgrade(&this));
+        });
         this
     }
 
@@ -363,6 +372,13 @@ impl Window {
                 && !window.tabs.borrow().is_empty()
             {
                 window.tab_switched();
+            }
+        });
+        // A tab dragged here from another window.
+        let weak = Rc::downgrade(self);
+        self.tab_view.connect_page_attached(move |_, page, _| {
+            if let Some(window) = weak.upgrade() {
+                window.adopt_tab(page);
             }
         });
         let weak = Rc::downgrade(self);
@@ -551,6 +567,41 @@ impl Window {
     pub fn open_tabs(self: &Rc<Self>, folders: &[gio::File], select: bool) {
         for folder in folders {
             self.add_tab(Location::Folder(folder.clone()), select);
+        }
+    }
+
+    /// Takes over a tab whose page was dragged here from another window: its items,
+    /// place and history come along.
+    fn adopt_tab(self: &Rc<Self>, page: &adw::TabPage) {
+        if self.tabs.borrow().iter().any(|tab| &tab.page == page) {
+            return;
+        }
+        let others = WINDOWS.with_borrow(|windows| windows.clone());
+        let tab = others
+            .iter()
+            .filter_map(Weak::upgrade)
+            .filter(|other| !Rc::ptr_eq(other, self))
+            .find_map(|other| {
+                let mut tabs = other.tabs.borrow_mut();
+                let index = tabs.iter().position(|tab| &tab.page == page)?;
+                Some(tabs.remove(index))
+            });
+        // A page being added by this window itself gets its tab right after.
+        let Some(tab) = tab else {
+            return;
+        };
+        tab.view.set_window(Rc::downgrade(self));
+        self.tabs.borrow_mut().push(Rc::clone(&tab));
+        // The folder is watched for this window now.
+        let location = tab.location.borrow().clone();
+        if let Location::Folder(folder) = &location {
+            if let Some(monitor) = tab.monitor.take() {
+                monitor.cancel();
+            }
+            self.watch(&tab, folder);
+        }
+        if self.is_current(&tab) {
+            self.chrome();
         }
     }
 

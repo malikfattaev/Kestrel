@@ -27,7 +27,8 @@ const GRID_COLUMNS: u32 = 16;
 const SLOW: Duration = Duration::from_millis(400);
 
 pub struct View {
-    window: Weak<Window>,
+    /// The window showing the view: another one after its tab is dragged there.
+    window: RefCell<Weak<Window>>,
     settings: gio::Settings,
     pub widget: gtk::Stack,
     directory: Rc<FolderList>,
@@ -157,7 +158,7 @@ impl View {
             widget.add_named(&spinner, Some("loading"));
 
             Self {
-                window,
+                window: RefCell::new(window),
                 settings: settings.clone(),
                 widget,
                 directory,
@@ -185,6 +186,15 @@ impl View {
                 syncing_columns: Cell::new(false),
             }
         })
+    }
+
+    fn window(&self) -> Option<Rc<Window>> {
+        self.window.borrow().upgrade()
+    }
+
+    /// Moves the view to another window, with its tab.
+    pub fn set_window(&self, window: Weak<Window>) {
+        self.window.replace(window);
     }
 
     /// Hooks the view up once it has its place in the window.
@@ -262,7 +272,7 @@ impl View {
             if let Some(view) = weak.upgrade() {
                 view.show_loaded();
                 view.update_page();
-                if let Some(window) = view.window.upgrade() {
+                if let Some(window) = view.window() {
                     window.update_status();
                 }
             }
@@ -291,7 +301,7 @@ impl View {
                         }
                     });
                     view.update_page();
-                    if let Some(window) = view.window.upgrade() {
+                    if let Some(window) = view.window() {
                         window.update_status();
                     }
                 }
@@ -309,7 +319,7 @@ impl View {
                     .collect();
                 view.kept.replace(selected);
             }
-            if let Some(window) = view.window.upgrade() {
+            if let Some(window) = view.window() {
                 window.selection_changed();
             }
         });
@@ -356,7 +366,7 @@ impl View {
                 gdk::BUTTON_SECONDARY => {
                     gesture.set_state(gtk::EventSequenceState::Claimed);
                     view.selection.unselect_all();
-                    if let Some(window) = view.window.upgrade()
+                    if let Some(window) = view.window()
                         && let Some(menu) = window.background_menu()
                         && let Some(point) = widget
                             .compute_point(&view.widget, &graphene::Point::new(x as f32, y as f32))
@@ -485,7 +495,7 @@ impl View {
     /// Searches again, after the files or what shows of them changed.
     pub fn restart_search(self: &Rc<Self>) {
         if self.searching.get()
-            && let Some(window) = self.window.upgrade()
+            && let Some(window) = self.window()
         {
             // The results go and come back: the keyboard stays with them.
             let focused = self.widget.focus_child().is_some();
@@ -510,7 +520,7 @@ impl View {
 
     fn failed(&self, error: &glib::Error) {
         if error.matches(gio::IOErrorEnum::NotMounted)
-            && let (Some(window), Some(folder)) = (self.window.upgrade(), self.directory.file())
+            && let (Some(window), Some(folder)) = (self.window(), self.directory.file())
         {
             window.mount(&folder);
             return;
@@ -660,7 +670,7 @@ impl View {
     }
 
     fn activate(&self, position: u32) {
-        let Some(window) = self.window.upgrade() else {
+        let Some(window) = self.window() else {
             return;
         };
         let items = if self.selection.is_selected(position) {
@@ -677,7 +687,7 @@ impl View {
         if !self.selection.is_selected(position) {
             self.selection.select_item(position, true);
         }
-        let Some(window) = self.window.upgrade() else {
+        let Some(window) = self.window() else {
             return;
         };
         let Some(menu) = window.item_menu() else {
@@ -731,7 +741,7 @@ impl View {
             };
             if files::is_folder(&info)
                 && let Some(folder) = files::target(&info)
-                && let Some(window) = weak.upgrade().and_then(|view| view.window.upgrade())
+                && let Some(window) = weak.upgrade().and_then(|view| view.window())
             {
                 gesture.set_state(gtk::EventSequenceState::Claimed);
                 window.open_tabs(&[folder], false);
@@ -866,7 +876,7 @@ impl View {
             if action.is_empty() {
                 return false;
             }
-            if let Some(window) = view.window.upgrade() {
+            if let Some(window) = view.window() {
                 window.transfer(list.files(), &destination, action == gdk::DragAction::MOVE);
             }
             true
