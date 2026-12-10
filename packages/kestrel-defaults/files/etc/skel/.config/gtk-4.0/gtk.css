@@ -47,3 +47,8 @@ windowcontrols:hover > button.maximize > image { background: @kestrel_maximize; 
 windowcontrols > button:active > image {
   filter: brightness(0.85);
 }
+
+/* Like macOS, maximized windows keep the rounded corners of normal ones (libadwaita: 15px). */
+window.csd.maximized {
+  --window-radius: 15px;
+}
