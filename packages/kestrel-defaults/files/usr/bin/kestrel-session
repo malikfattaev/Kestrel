@@ -1,6 +1,8 @@
 #!/bin/sh
 # Start a Kestrel desktop session.
-
+# The braces make sh read the whole script before running it, so replacing the file
+# during a session (an update) cannot change what the running session does next.
+{
 export XDG_CURRENT_DESKTOP=Kestrel
 
 # In a virtual machine GTK's GPU renderer waits about 0.4 s on every new window while the
@@ -23,3 +25,5 @@ if [ -e /run/kestrel/host-cursor ]; then
 fi
 wayfire -c "$config"
 systemctl --user stop kestrel-session.target
+exit
+}
