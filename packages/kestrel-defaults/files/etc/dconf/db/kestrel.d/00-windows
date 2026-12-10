@@ -1,0 +1,8 @@
+# Like macOS, apps open new windows at their normal size instead of how the last one
+# was left (maximized). Locked, so apps cannot save it back.
+
+[org/gnome/nautilus/window-state]
+maximized=false
+
+[org/gnome/Console]
+restore-window-size=false

@@ -19,6 +19,7 @@ sudo mkdir -p /usr/share/backgrounds/kestrel
 rsvg-convert -w 3840 ~/kestrel/branding/wallpapers/kestrel-default.svg \
   | sudo tee /usr/share/backgrounds/kestrel/default.png >/dev/null
 sudo glib-compile-schemas /usr/share/glib-2.0/schemas
+sudo dconf update
 sudo systemctl daemon-reload
 sudo systemctl preset kestrel-host.service
 fc-cache -f >/dev/null'
