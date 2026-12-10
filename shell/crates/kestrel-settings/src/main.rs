@@ -1,5 +1,6 @@
 //! Kestrel Settings: a sidebar of sections and the settings of the one picked.
 
+mod bluetooth;
 mod keyboard;
 mod lock;
 mod wallpaper;
@@ -18,12 +19,18 @@ struct Section {
     page: fn() -> adw::PreferencesPage,
 }
 
-const SECTIONS: [Section; 3] = [
+const SECTIONS: [Section; 4] = [
     Section {
         name: "wallpaper",
         title: "Wallpaper",
         icon: "preferences-desktop-wallpaper-symbolic",
         page: wallpaper::page,
+    },
+    Section {
+        name: "bluetooth",
+        title: "Bluetooth",
+        icon: "bluetooth-active-symbolic",
+        page: bluetooth::page,
     },
     Section {
         name: "keyboard",
