@@ -1,0 +1,10 @@
+[package]
+name = "kestrel-desktop"
+description = "Kestrel desktop: wallpaper and desktop icons"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+gtk.workspace = true
+gtk4-layer-shell.workspace = true
+kestrel-style.workspace = true
