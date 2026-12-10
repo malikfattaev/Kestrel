@@ -52,3 +52,9 @@ windowcontrols > button:active > image {
 window.csd.maximized {
   --window-radius: 15px;
 }
+
+/* Files: an empty folder, trash or search shows nothing, like Finder, instead of a
+ * "Folder is Empty" page. */
+window.nautilus-window overlay > statuspage {
+  opacity: 0;
+}
