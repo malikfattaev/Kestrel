@@ -7,7 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use gtk::gdk_pixbuf::Pixbuf;
 use gtk::prelude::*;
@@ -204,21 +204,51 @@ fn make(path: &Path, key: &Key, maker: &Maker, cached: Option<PathBuf>) -> Optio
         return Some(texture);
     }
     let (uri, mtime, flavor) = key;
+    if failed_before(uri, *mtime) {
+        return None;
+    }
     let pixels = flavor.pixels();
     let pixbuf = match maker {
-        Maker::Picture => Pixbuf::from_file_at_scale(path, pixels, pixels, true).ok()?,
-        Maker::Thumbnailer(exec) => run_thumbnailer(exec, path, uri, pixels)?,
+        Maker::Picture => Pixbuf::from_file_at_scale(path, pixels, pixels, true).ok(),
+        Maker::Thumbnailer(exec) => run_thumbnailer(exec, path, pixels),
+    };
+    let Some(pixbuf) = pixbuf else {
+        note_failure(uri, *mtime);
+        return None;
     };
     let pixbuf = pixbuf.apply_embedded_orientation().unwrap_or(pixbuf);
-    store(&pixbuf, path, uri, *mtime, *flavor);
+    let cache = glib::user_cache_dir().join("thumbnails");
+    // A preview of a preview would fill the cache with itself.
+    if !path.starts_with(&cache) {
+        save(&pixbuf, &cache.join(flavor.name()), uri, *mtime);
+    }
     Some(gdk::Texture::for_pixbuf(&pixbuf))
 }
 
-/// Runs a thumbnailer, as its .thumbnailer file says, into a scratch file.
-fn run_thumbnailer(exec: &str, path: &Path, uri: &str, pixels: i32) -> Option<Pixbuf> {
+/// Runs a thumbnailer, as its .thumbnailer file says, shut in a sandbox. It reads files
+/// from anywhere, a video just downloaded as well, so it gets to see the system's
+/// programs and that one file only, has no network and writes nothing but its output.
+fn run_thumbnailer(exec: &str, path: &Path, pixels: i32) -> Option<Pixbuf> {
     static MADE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let made = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let output = glib::tmp_dir().join(format!("nest-thumbnail-{}-{made}.png", std::process::id()));
+    let scratch = glib::tmp_dir().join(format!("nest-thumbnail-{}-{made}", std::process::id()));
+    std::fs::create_dir(&scratch).ok()?;
+    let pixbuf = sandboxed(exec, path, &scratch, pixels)
+        .and_then(|output| Pixbuf::from_file_at_scale(output, pixels, pixels, true).ok());
+    let _ = std::fs::remove_dir_all(&scratch);
+    pixbuf
+}
+
+/// Runs the thumbnailer on `path` with `scratch` as the one folder it can write to;
+/// gives the picture it left there.
+fn sandboxed(exec: &str, path: &Path, scratch: &Path, pixels: i32) -> Option<PathBuf> {
+    // The file keeps its extension, which some thumbnailers go by, but not its place.
+    let input = match path.extension() {
+        Some(extension) => Path::new("/tmp/in").with_extension(extension),
+        None => PathBuf::from("/tmp/in"),
+    };
+    let input_uri = gio::File::for_path(&input).uri();
+    let (output_folder, output_name) = ("/tmp/out", "thumbnail.png");
     let argv: Vec<String> = glib::shell_parse_argv(exec)
         .ok()?
         .iter()
@@ -232,9 +262,9 @@ fn run_thumbnailer(exec: &str, path: &Path, uri: &str, pixels: i32) -> Option<Pi
                     continue;
                 }
                 match chars.next() {
-                    Some('i') => expanded.push_str(&path.to_string_lossy()),
-                    Some('u') => expanded.push_str(uri),
-                    Some('o') => expanded.push_str(&output.to_string_lossy()),
+                    Some('i') => expanded.push_str(&input.to_string_lossy()),
+                    Some('u') => expanded.push_str(&input_uri),
+                    Some('o') => expanded.push_str(&format!("{output_folder}/{output_name}")),
                     Some('s') => expanded.push_str(&pixels.to_string()),
                     Some('%') => expanded.push('%'),
                     _ => {}
@@ -243,9 +273,27 @@ fn run_thumbnailer(exec: &str, path: &Path, uri: &str, pixels: i32) -> Option<Pi
             expanded
         })
         .collect();
-    let (program, args) = argv.split_first()?;
-    let mut child = Command::new(program)
-        .args(args)
+
+    let mut command = Command::new("bwrap");
+    command
+        .args(["--unshare-all", "--die-with-parent", "--chdir", "/"])
+        .args(["--ro-bind", "/usr", "/usr"])
+        .args(["--ro-bind-try", "/etc/ld.so.cache", "/etc/ld.so.cache"])
+        .args(["--ro-bind-try", "/etc/fonts", "/etc/fonts"])
+        .args(["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"])
+        .args(["--setenv", "HOME", "/tmp", "--setenv", "GIO_USE_VFS", "local"]);
+    // The system's own folders, the way it has them: links into /usr, or folders.
+    for folder in ["/lib", "/lib64", "/bin", "/sbin"] {
+        if let Ok(target) = std::fs::read_link(folder) {
+            command.arg("--symlink").arg(target).arg(folder);
+        } else if Path::new(folder).is_dir() {
+            command.args(["--ro-bind", folder, folder]);
+        }
+    }
+    command.arg("--bind").arg(scratch).arg(output_folder);
+    command.arg("--ro-bind").arg(path).arg(&input);
+    let mut child = command
+        .args(argv)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -265,17 +313,54 @@ fn run_thumbnailer(exec: &str, path: &Path, uri: &str, pixels: i32) -> Option<Pi
             }
         }
     };
-    let pixbuf = finished
-        .then(|| Pixbuf::from_file_at_scale(&output, pixels, pixels, true).ok())
-        .flatten();
-    let _ = std::fs::remove_file(&output);
-    pixbuf
+    finished.then(|| scratch.join(output_name))
+}
+
+/// Where it is noted that no preview could be made of a file, as the thumbnail spec has
+/// it, so later visits do not try again.
+fn failure_note(uri: &str) -> Option<PathBuf> {
+    let name = glib::compute_checksum_for_string(glib::ChecksumType::Md5, uri)?;
+    Some(
+        glib::user_cache_dir()
+            .join("thumbnails/fail/kestrel-nest")
+            .join(format!("{name}.png")),
+    )
+}
+
+/// Whether making a preview of the file failed before, and the file is as it was then:
+/// the note carries the time the file was changed as its own.
+fn failed_before(uri: &str, mtime: u64) -> bool {
+    failure_note(uri)
+        .and_then(|note| std::fs::metadata(note).ok()?.modified().ok())
+        .is_some_and(|noted| noted == UNIX_EPOCH + Duration::from_secs(mtime))
+}
+
+fn note_failure(uri: &str, mtime: u64) {
+    let Some(note) = failure_note(uri) else {
+        return;
+    };
+    let (Some(folder), Some(blank)) = (
+        note.parent(),
+        Pixbuf::new(gtk::gdk_pixbuf::Colorspace::Rgb, false, 8, 1, 1),
+    ) else {
+        return;
+    };
+    blank.fill(0);
+    if save(&blank, folder, uri, mtime)
+        && let Ok(note) = std::fs::File::options().write(true).open(note)
+    {
+        let _ = note.set_modified(UNIX_EPOCH + Duration::from_secs(mtime));
+    }
 }
 
 /// The installed thumbnailers by the types they take. Those in the user's own data
 /// folder come before the system's, as the freedesktop.org spec has it.
 fn thumbnailers() -> HashMap<String, String> {
     let mut all = HashMap::new();
+    // They only run in a sandbox.
+    if glib::find_program_in_path("bwrap").is_none() {
+        return all;
+    }
     let folders = std::iter::once(glib::user_data_dir()).chain(glib::system_data_dirs());
     for folder in folders {
         let Ok(entries) = std::fs::read_dir(folder.join("thumbnailers")) else {
@@ -309,32 +394,28 @@ fn thumbnailers() -> HashMap<String, String> {
     all
 }
 
-/// Saves a preview where the freedesktop.org thumbnail spec says, unless the file is a
-/// preview itself.
-fn store(pixbuf: &Pixbuf, path: &Path, uri: &str, mtime: u64, flavor: Flavor) {
-    let cache = glib::user_cache_dir().join("thumbnails");
-    if path.starts_with(&cache) {
-        return;
+/// Saves a picture in a folder of the thumbnail cache under the name and with the
+/// notes the freedesktop.org thumbnail spec asks for; true if it is there.
+fn save(pixbuf: &Pixbuf, folder: &Path, uri: &str, mtime: u64) -> bool {
+    if std::fs::create_dir_all(folder).is_err() {
+        return false;
     }
-    let folder = cache.join(flavor.name());
-    if std::fs::create_dir_all(&folder).is_err() {
-        return;
-    }
-    let name = glib::compute_checksum_for_string(glib::ChecksumType::Md5, uri)
-        .map(|sum| format!("{sum}.png"));
-    let Some(name) = name else {
-        return;
+    let Some(name) = glib::compute_checksum_for_string(glib::ChecksumType::Md5, uri) else {
+        return false;
     };
+    let name = format!("{name}.png");
     let partial = folder.join(format!(".{name}.{}", std::process::id()));
     let mtime = mtime.to_string();
-    let saved = pixbuf.savev(
-        &partial,
-        "png",
-        &[("tEXt::Thumb::URI", uri), ("tEXt::Thumb::MTime", &mtime)],
-    );
-    if saved.is_ok() {
-        let _ = std::fs::rename(&partial, folder.join(name));
-    } else {
+    let saved = pixbuf
+        .savev(
+            &partial,
+            "png",
+            &[("tEXt::Thumb::URI", uri), ("tEXt::Thumb::MTime", &mtime)],
+        )
+        .is_ok()
+        && std::fs::rename(&partial, folder.join(name)).is_ok();
+    if !saved {
         let _ = std::fs::remove_file(&partial);
     }
+    saved
 }
