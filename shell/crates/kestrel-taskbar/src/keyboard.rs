@@ -24,8 +24,6 @@ struct Indicator {
     button: MenuButton,
     label: Label,
     rows: GBox,
-    /// Says which keys switch layouts.
-    hint: Label,
     popover: Popover,
     requests: RefCell<Ipc>,
     /// The layouts' short names, in Wayfire's order.
@@ -61,13 +59,7 @@ impl Indicator {
         let label = Label::new(None);
         label.add_css_class("keyboard-layout");
         let rows = GBox::new(Orientation::Vertical, 0);
-        let hint = Label::builder().xalign(0.0).build();
-        hint.add_css_class("popover-dim");
-        hint.add_css_class("keyboard-hint");
-        let content = GBox::new(Orientation::Vertical, 6);
-        content.append(&rows);
-        content.append(&hint);
-        let popover = Popover::builder().child(&content).has_arrow(false).build();
+        let popover = Popover::builder().child(&rows).has_arrow(false).build();
         popover.add_css_class("keyboard-popover");
         crate::bar_popover(&popover);
         let button = MenuButton::builder()
@@ -83,7 +75,6 @@ impl Indicator {
             button,
             label,
             rows,
-            hint,
             popover,
             requests: RefCell::new(requests),
             briefs: RefCell::default(),
@@ -91,7 +82,6 @@ impl Indicator {
             settings: gio::Settings::new(SCHEMA),
         });
         indicator.show(&state);
-        indicator.read_switch();
         // Settings has given Wayfire the new ones by the time this hears of them.
         let weak = Rc::downgrade(&indicator);
         indicator.settings.connect_changed(None, move |_, _| {
@@ -117,7 +107,7 @@ impl Indicator {
         Ok(indicator)
     }
 
-    /// Asks Wayfire for the layouts and the switching keys again.
+    /// Asks Wayfire for the layouts again.
     fn refresh(self: &Rc<Self>) {
         let state = self
             .requests
@@ -127,7 +117,6 @@ impl Indicator {
             Ok(state) => self.show(&state),
             Err(err) => eprintln!("kestrel-taskbar: cannot read the keyboard layouts: {err}"),
         }
-        self.read_switch();
     }
 
     /// Reads the layouts' short names, for the layouts Wayfire's settings have now.
@@ -138,15 +127,6 @@ impl Indicator {
             .map(|layout| layout.brief)
             .collect();
         self.briefs.replace(briefs);
-    }
-
-    /// Reads which keys switch layouts, from Wayfire's settings.
-    fn read_switch(&self) {
-        let options = self.option("input/xkb_options");
-        let switch = kestrel_xkb::switch(options.split(','));
-        self.hint
-            .set_text(&switch.map_or_else(String::new, |(_, keys)| format!("{keys} switches")));
-        self.hint.set_visible(switch.is_some());
     }
 
     fn option(&self, name: &str) -> String {
