@@ -8,5 +8,10 @@ if [ -e /run/kestrel/host-cursor ]; then
 fi
 export XDG_CURRENT_DESKTOP=Kestrel
 
-wayfire -c /etc/kestrel/wayfire.ini
+# Wayfire reloads its config file whenever it changes, which resets the display scaling
+# kestrel-display sets. It runs on a copy, so updating the file mid-session (a package
+# upgrade) takes effect at the next login instead.
+config="${XDG_RUNTIME_DIR:?}/kestrel-wayfire.ini"
+cp /etc/kestrel/wayfire.ini "$config"
+wayfire -c "$config"
 systemctl --user stop kestrel-session.target
