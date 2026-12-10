@@ -64,6 +64,8 @@ pub struct Window {
     folder_monitor: RefCell<Option<gio::FileMonitor>>,
     can_write: Cell<bool>,
     ticking: Cell<bool>,
+    /// The offer to undo the last move to the Trash, while it shows.
+    undo_toast: RefCell<Option<adw::Toast>>,
 }
 
 /// Opens a window showing a folder.
@@ -225,6 +227,7 @@ impl Window {
                 folder_monitor: RefCell::default(),
                 can_write: Cell::new(false),
                 ticking: Cell::new(false),
+                undo_toast: RefCell::default(),
             }
         });
         this.build();
@@ -397,9 +400,6 @@ impl Window {
             true
         });
 
-        // The window keeps itself alive until closed.
-        let strong = RefCell::new(Some(Rc::clone(self)));
-        self.window.connect_close_request(move |_| {
         // The keys that act on items work from inside the window only, so it is never left
         // with nothing focused, as it is when the focused item goes away.
         let weak = Rc::downgrade(self);
@@ -414,6 +414,9 @@ impl Window {
             });
         });
 
+        // The window keeps itself alive until closed.
+        let strong = RefCell::new(Some(Rc::clone(self)));
+        self.window.connect_close_request(move |_| {
             if let Some(window) = strong.take() {
                 window.save_state();
                 window.view.close();
@@ -1036,6 +1039,7 @@ impl Window {
                     .button_label("Undo")
                     .action_name("win.undo")
                     .build();
+                window.undo_toast.replace(Some(toast.clone()));
                 window.toasts.add_toast(toast);
             }
         });
@@ -1211,6 +1215,9 @@ impl Window {
         let Some(undo) = ops::take_undo() else {
             return;
         };
+        if let Some(toast) = self.undo_toast.take() {
+            toast.dismiss();
+        }
         let select = |window: &Rc<Self>, outcome: Outcome| window.select_created(&outcome);
         match undo {
             Undo::Untrash(files) => self.run(Job::Untrash(files), false, select),
