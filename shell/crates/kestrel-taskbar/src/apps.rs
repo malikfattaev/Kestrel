@@ -1,6 +1,6 @@
 //! Apps in the middle of the taskbar: the pinned ones, then any other app with an open
 //! window, as on Windows. Right-click lists the app's own actions, such as New Window, and
-//! pins or unpins it.
+//! pins or unpins it; dragging a pinned app moves it among the pinned ones.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -18,11 +18,13 @@ use crate::windows::Windows;
 const SCHEMA: &str = "org.kestrel.taskbar";
 const PINNED_KEY: &str = "pinned-apps";
 const ICON_SIZE: i32 = 30;
+/// Space between app icons.
+const SPACING: i32 = 4;
 /// How long a launching app's mark may pulse while no window of it shows.
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(10);
 
 struct Apps {
-    container: GBox,
+    reorder: kestrel_style::Reorder,
     settings: gio::Settings,
     windows: Option<Rc<Windows>>,
     buttons: RefCell<Vec<AppButton>>,
@@ -38,16 +40,16 @@ struct AppButton {
 
 /// The apps box. Its state lives as long as the taskbar: the settings and window list
 /// handlers keep it.
-pub fn widget(windows: Option<Rc<Windows>>) -> GBox {
-    let container = GBox::new(Orientation::Horizontal, 4);
-    container.add_css_class("apps");
+pub fn widget(windows: Option<Rc<Windows>>) -> gtk::Widget {
+    let reorder = kestrel_style::Reorder::new(None, SPACING);
+    let widget = reorder.clone().upcast();
 
     let Some(settings) = settings() else {
         eprintln!("kestrel-taskbar: schema {SCHEMA} is not installed, no apps to show");
-        return container;
+        return widget;
     };
     let apps = Rc::new(Apps {
-        container: container.clone(),
+        reorder,
         settings,
         windows,
         buttons: RefCell::default(),
@@ -55,6 +57,12 @@ pub fn widget(windows: Option<Rc<Windows>>) -> GBox {
     });
     apps.update();
 
+    let weak = Rc::downgrade(&apps);
+    apps.reorder.connect_reordered(move |order| {
+        if let Some(apps) = weak.upgrade() {
+            apps.save_order(order);
+        }
+    });
     let handler = Rc::clone(&apps);
     apps.settings
         .connect_changed(Some(PINNED_KEY), move |_, _| {
@@ -66,7 +74,7 @@ pub fn widget(windows: Option<Rc<Windows>>) -> GBox {
         let apps = Rc::clone(&apps);
         windows.connect_changed(move |_| apps.update());
     }
-    container
+    widget
 }
 
 fn settings() -> Option<gio::Settings> {
@@ -106,17 +114,32 @@ impl Apps {
             .map(|(app, pinned)| (app_id(app), *pinned))
             .collect();
         if *self.shown.borrow() != shown {
-            for old in self.buttons.take() {
-                old.menu.unparent();
-                self.container.remove(&old.button);
-            }
+            // Apps still shown keep their buttons, so they glide to their new places.
+            let mut old: Vec<((String, bool), AppButton)> = self
+                .shown
+                .take()
+                .into_iter()
+                .zip(self.buttons.take())
+                .collect();
             let buttons: Vec<AppButton> = list
                 .into_iter()
-                .map(|(app, pinned)| self.button(app, pinned))
+                .zip(&shown)
+                .map(
+                    |((app, pinned), key)| match old.iter().position(|(old, _)| old == key) {
+                        Some(index) => old.remove(index).1,
+                        None => self.button(app, pinned),
+                    },
+                )
                 .collect();
-            for app in &buttons {
-                self.container.append(&app.button);
+            for (_, unused) in old {
+                unused.menu.unparent();
             }
+            let widgets: Vec<gtk::Widget> = buttons
+                .iter()
+                .map(|app| app.button.clone().upcast())
+                .collect();
+            let pinned = shown.iter().filter(|(_, pinned)| *pinned).count();
+            self.reorder.set_items(&widgets, pinned);
             self.buttons.replace(buttons);
             self.shown.replace(shown);
         }
@@ -253,6 +276,20 @@ impl Apps {
                 move || button.remove_css_class("launching")
             ),
         );
+    }
+
+    /// Saves the pinned apps in the order the user dragged them into.
+    fn save_order(&self, order: &[usize]) {
+        let shown = self.shown.borrow();
+        let pinned: Vec<&str> = order
+            .iter()
+            .filter_map(|&index| shown.get(index))
+            .filter(|(_, pinned)| *pinned)
+            .map(|(id, _)| id.as_str())
+            .collect();
+        if let Err(err) = self.settings.set_strv(PINNED_KEY, pinned.as_slice()) {
+            eprintln!("kestrel-taskbar: cannot save pinned apps: {err}");
+        }
     }
 
     fn toggle_pin(&self, id: &str) {

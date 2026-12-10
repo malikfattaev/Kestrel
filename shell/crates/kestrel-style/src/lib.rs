@@ -1,5 +1,9 @@
 //! Shared look and feel for every Kestrel shell component.
 
+mod reorder;
+
+pub use reorder::Reorder;
+
 use gtk::gdk::Display;
 use gtk::prelude::*;
 use gtk::{CssProvider, Image, gio};

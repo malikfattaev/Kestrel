@@ -397,26 +397,30 @@ button.app-button.active .app-indicator {
   min-height: 190px;
 }
 
-.start-grid {
+button.start-tile {
   background: none;
-}
-
-.start-grid > flowboxchild {
+  border: none;
   border-radius: 12px;
+  box-shadow: none;
+  color: @kestrel_text;
+  min-width: 76px;
   padding: 10px 4px 8px;
-  transition: background 120ms ease;
+  transition: background 120ms ease, transform 120ms ease;
 }
 
-.start-grid > flowboxchild:hover {
+button.start-tile:hover {
   background: rgba(255, 255, 255, 0.08);
 }
 
-.start-grid > flowboxchild:selected {
+button.start-tile.selected {
   background: alpha(@kestrel_accent, 0.22);
 }
 
-.start-tile {
-  min-width: 76px;
+/* A dragged app icon lifts a little, in the start menu and on the taskbar. */
+button.start-tile.dragging,
+button.app-button.dragging {
+  background: none;
+  transform: scale(1.08);
 }
 
 .start-tile-name {
