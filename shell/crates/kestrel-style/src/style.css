@@ -435,21 +435,6 @@ button.app-button.active .app-indicator {
   padding: 10px 12px 10px 16px;
 }
 
-.start-avatar {
-  background: linear-gradient(135deg, #b4a4ff, #8fb3ff 55%, #f4b8e4);
-  border-radius: 999px;
-  color: @kestrel_on_accent;
-  font-size: 14px;
-  font-weight: 700;
-  min-height: 32px;
-  min-width: 32px;
-}
-
-.start-user {
-  font-size: 13px;
-  font-weight: 500;
-}
-
 button.start-action,
 menubutton.start-action > button {
   background: none;

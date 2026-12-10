@@ -1,5 +1,5 @@
 //! The start menu, above the start button: a search field, the apps pinned to the menu,
-//! and along the bottom the user, About, Settings and the power menu. Typing searches
+//! and along the bottom About, Settings and the power menu. Typing searches
 //! every app; the arrow keys move through the grid and Enter opens the selected app.
 //! Escape, a click elsewhere or opening something closes the menu.
 
@@ -83,7 +83,6 @@ impl StartMenu {
         spacer.set_hexpand(true);
         let footer = GBox::new(Orientation::Horizontal, 4);
         footer.add_css_class("start-footer");
-        footer.append(&user_badge());
         footer.append(&spacer);
         let shortcuts = SHORTCUTS
             .into_iter()
@@ -343,31 +342,6 @@ fn tile(app: &DesktopAppInfo) -> GBox {
     tile.append(&kestrel_style::app_icon(app, ICON_SIZE));
     tile.append(&name);
     tile
-}
-
-/// The user's initial in a circle, then their name.
-fn user_badge() -> GBox {
-    let name = user_name();
-    let initial: String = name.chars().take(1).flat_map(char::to_uppercase).collect();
-    let avatar = Label::new(Some(&initial));
-    avatar.add_css_class("start-avatar");
-    avatar.set_valign(Align::Center);
-    let label = Label::new(Some(&name));
-    label.add_css_class("start-user");
-    let badge = GBox::new(Orientation::Horizontal, 10);
-    badge.append(&avatar);
-    badge.append(&label);
-    badge
-}
-
-/// The user's full name, or their login name when it is not set.
-fn user_name() -> String {
-    let real = glib::real_name().to_string_lossy().into_owned();
-    if real.is_empty() || real == "Unknown" {
-        glib::user_name().to_string_lossy().into_owned()
-    } else {
-        real
-    }
 }
 
 fn start_settings() -> Option<gio::Settings> {
