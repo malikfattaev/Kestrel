@@ -1,0 +1,213 @@
+/* Kestrel shell stylesheet: dark, soft pastel, macOS-like. */
+
+@define-color kestrel_text #eceff4;
+@define-color kestrel_text_dim #9aa3b5;
+@define-color kestrel_accent #9db7ff;
+@define-color kestrel_on_accent #11131a;
+@define-color kestrel_surface rgba(32, 34, 46, 0.94);
+@define-color kestrel_border rgba(255, 255, 255, 0.10);
+
+window.kestrel-panel,
+window.kestrel-dock,
+window.kestrel-desktop,
+window.kestrel-wallpaper {
+  background: transparent;
+}
+
+/* ---------- Top panel ---------- */
+
+/* No bar of its own: text and icons sit directly on the wallpaper, like macOS. */
+.bar {
+  background: none;
+  color: @kestrel_text;
+  font-family: "Ubuntu";
+  font-size: 13px;
+  min-height: 30px;
+  padding: 0 6px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+button.brand,
+menubutton.status-button > button {
+  background: none;
+  border: none;
+  border-radius: 7px;
+  box-shadow: none;
+  color: @kestrel_text;
+  min-height: 24px;
+  padding: 0 9px;
+  transition: background 150ms ease;
+}
+
+button.brand {
+  font-weight: 700;
+}
+
+button.brand:hover,
+menubutton.status-button > button:hover,
+menubutton.status-button > button:checked {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+menubutton.status-button image {
+  -gtk-icon-size: 16px;
+  -gtk-icon-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+.clock {
+  font-weight: 500;
+}
+
+.status {
+  padding: 0 2px;
+}
+
+/* ---------- Popovers and menus ---------- */
+
+popover > contents {
+  background: @kestrel_surface;
+  border: 1px solid @kestrel_border;
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.40);
+  color: @kestrel_text;
+  font-family: "Ubuntu";
+  padding: 6px;
+}
+
+popover {
+  margin-top: 6px;
+}
+
+.status popover > contents {
+  padding: 12px;
+}
+
+.popover-title {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.popover-dim {
+  color: @kestrel_text_dim;
+  font-size: 12px;
+}
+
+button.menu-item,
+popover.menu modelbutton {
+  background: none;
+  border: none;
+  border-radius: 7px;
+  box-shadow: none;
+  color: @kestrel_text;
+  min-height: 26px;
+  min-width: 160px;
+  padding: 2px 10px;
+}
+
+button.menu-item:hover,
+popover.menu modelbutton:hover,
+popover.menu modelbutton:selected {
+  background: @kestrel_accent;
+  color: @kestrel_on_accent;
+}
+
+popover separator {
+  background: @kestrel_border;
+  margin: 4px 6px;
+}
+
+popover scale trough {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  min-height: 6px;
+}
+
+popover scale highlight {
+  background: @kestrel_accent;
+  border-radius: 999px;
+}
+
+popover scale slider {
+  background: #ffffff;
+  border: none;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+  min-height: 16px;
+  min-width: 16px;
+}
+
+/* ---------- Dock ---------- */
+
+.dock {
+  background: rgba(36, 38, 52, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 22px;
+  /* Casts downwards only: the dock window has no room above the dock. */
+  box-shadow: 0 6px 12px -6px rgba(0, 0, 0, 0.45);
+  padding: 8px 10px;
+}
+
+button.dock-item {
+  background: none;
+  border: none;
+  border-radius: 14px;
+  box-shadow: none;
+  padding: 5px;
+  transition: background 150ms ease;
+}
+
+button.dock-item:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+/* ---------- Desktop icons ---------- */
+
+flowbox.desktop-grid {
+  background: none;
+  padding: 10px 14px;
+}
+
+flowbox.desktop-grid > flowboxchild {
+  background: none;
+  min-width: 96px;
+  padding: 6px 4px;
+}
+
+/* Selection marks the icon and the name separately, like Finder. */
+.desktop-item image {
+  border-radius: 8px;
+  padding: 4px;
+}
+
+.desktop-item label {
+  border-radius: 5px;
+  color: #ffffff;
+  font-family: "Ubuntu";
+  font-size: 12px;
+  padding: 1px 6px;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.65);
+}
+
+flowbox.desktop-grid > flowboxchild:selected .desktop-item image {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+flowbox.desktop-grid > flowboxchild:selected .desktop-item label {
+  background: @kestrel_accent;
+  color: @kestrel_on_accent;
+  text-shadow: none;
+}
+
+entry.rename {
+  background: rgba(20, 22, 30, 0.88);
+  border: 1px solid @kestrel_accent;
+  border-radius: 6px;
+  color: @kestrel_text;
+  font-family: "Ubuntu";
+  font-size: 12px;
+  min-height: 22px;
+  padding: 0 4px;
+}
+
+entry.rename.error {
+  border-color: #f38ba8;
+}

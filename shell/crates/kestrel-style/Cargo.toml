@@ -1,0 +1,8 @@
+[package]
+name = "kestrel-style"
+description = "Shared look and feel for the Kestrel shell"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+gtk.workspace = true
