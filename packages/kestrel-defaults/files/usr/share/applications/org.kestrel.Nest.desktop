@@ -1,0 +1,16 @@
+[Desktop Entry]
+Name=Nest
+Comment=Browse and organize files
+Keywords=files;folder;manager;explore;disk;filesystem;finder;explorer;
+Exec=kestrel-nest %U
+Icon=kestrel-nest
+Terminal=false
+Type=Application
+StartupNotify=true
+Categories=GTK;Utility;Core;FileManager;
+MimeType=inode/directory;
+Actions=new-window;
+
+[Desktop Action new-window]
+Name=New Window
+Exec=kestrel-nest

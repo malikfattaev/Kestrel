@@ -1,0 +1,6 @@
+# Apps ask org.freedesktop.FileManager1 to show files, as in "Show in Folder". Nautilus,
+# kept for the portal's file dialogs, provides it system-wide; a user's own service takes
+# precedence, so Nest answers.
+[D-BUS Service]
+Name=org.freedesktop.FileManager1
+Exec=/usr/bin/env kestrel-nest --gapplication-service
