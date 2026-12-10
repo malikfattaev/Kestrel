@@ -11,7 +11,7 @@ rsync -az --delete --exclude target --exclude .git "$ROOT/" "$VM:kestrel/"
 ssh "$VM" 'set -e
 cd ~/kestrel/shell
 cargo build --release --quiet
-for b in kestrel-about kestrel-desktop kestrel-launcher kestrel-nest kestrel-placement kestrel-taskbar; do sudo install -m755 target/release/$b /usr/local/bin/.$b.new && sudo mv -f /usr/local/bin/.$b.new /usr/local/bin/$b; done
+for b in kestrel-about kestrel-desktop kestrel-launcher kestrel-lock kestrel-nest kestrel-placement kestrel-taskbar; do sudo install -m755 target/release/$b /usr/local/bin/.$b.new && sudo mv -f /usr/local/bin/.$b.new /usr/local/bin/$b; done
 sudo cp -r ~/kestrel/packages/kestrel-defaults/files/. /
 # New users get these from /etc/skel; the existing dev user needs them refreshed.
 cp -rT /etc/skel/.config ~/.config

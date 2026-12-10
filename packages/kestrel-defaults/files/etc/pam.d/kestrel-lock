@@ -1,0 +1,4 @@
+#%PAM-1.0
+# The Kestrel lock screen checks the password the way a login does.
+auth      include   system-auth
+account   include   system-auth

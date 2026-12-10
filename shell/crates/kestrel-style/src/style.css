@@ -606,3 +606,69 @@ button.notification-close {
 button.notification-close image {
   -gtk-icon-size: 12px;
 }
+
+/* ---------- Lock screen ---------- */
+
+window.kestrel-lock {
+  background: #11131a;
+  color: @kestrel_text;
+  font-family: "Ubuntu";
+}
+
+/* Dims the wallpaper, so the text on it reads. */
+.lock-content {
+  background: rgba(12, 14, 22, 0.40);
+}
+
+.lock-clock {
+  margin-top: 96px;
+}
+
+.lock-time {
+  font-size: 92px;
+  font-weight: 300;
+}
+
+.lock-date {
+  font-size: 19px;
+  font-weight: 500;
+}
+
+.lock-login {
+  margin-bottom: 110px;
+}
+
+.lock-user {
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.lock-password {
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  box-shadow: none;
+  color: @kestrel_text;
+  min-height: 36px;
+  min-width: 220px;
+  padding: 0 14px;
+}
+
+.lock-password:focus-within {
+  border-color: @kestrel_accent;
+  outline: none;
+}
+
+.lock-message {
+  font-size: 12px;
+  min-height: 16px;
+}
+
+@keyframes kestrel-refused {
+  20%, 60% { transform: translateX(-8px); }
+  40%, 80% { transform: translateX(8px); }
+}
+
+.lock-password.refused {
+  animation: kestrel-refused 400ms ease;
+}
