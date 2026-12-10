@@ -29,3 +29,18 @@ The goal: a system that stays light on resources but is comfortable from the fir
 ## Status
 
 Early development. Not ready for daily use yet.
+
+## License
+
+Kestrel is free software, released under the
+[GNU General Public License v3.0 or later](LICENSE).
+
+You may use, study, share and change Kestrel. If you distribute Kestrel or a modified
+version of it, you must release its full source code under the same license, so Kestrel
+and everything built from it stays open.
+
+This covers Kestrel's own code: the shell, scripts and configuration in this repository.
+The packages Kestrel ships, such as the Linux kernel or Firefox, keep their own licenses.
+
+The Kestrel name and logo identify the official project. Forks are welcome under a
+name of their own.

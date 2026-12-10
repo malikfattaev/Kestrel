@@ -3,6 +3,7 @@ name = "kestrel-desktop"
 description = "Kestrel desktop: wallpaper and desktop icons"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 gtk.workspace = true

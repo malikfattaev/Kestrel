@@ -3,6 +3,7 @@ name = "kestrel-placement"
 description = "Kestrel window placement: new app windows open at one default size, centered"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 serde_json = "1"
