@@ -35,6 +35,15 @@ keyboard() {
     printf 'cursor_theme = kestrel-hidden\n'
   fi
 } >>"$config"
+# The display turns off when the screen locks for lack of activity (kestrel-session-setup
+# sees to the locking). Wayfire's own screensaver stays off.
+lock_after=$(gsettings get org.kestrel.power lock-after | sed 's/^uint32 //')
+if [ "${lock_after:-0}" -gt 0 ]; then
+  display_off=$lock_after
+else
+  display_off=-1
+fi
+printf '\n[idle]\ndpms_timeout = %s\nscreensaver_timeout = -1\n' "$display_off" >>"$config"
 wayfire -c "$config"
 # Takes the Kestrel session target and the session's services down with it. The portals
 # hold the graphical session target up themselves, so it has to be stopped by name, or

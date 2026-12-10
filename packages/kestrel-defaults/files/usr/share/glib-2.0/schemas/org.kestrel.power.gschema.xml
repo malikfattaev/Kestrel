@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.kestrel.power" path="/org/kestrel/power/">
+    <key name="lock-after" type="u">
+      <default>300</default>
+      <summary>Lock after</summary>
+      <description>Seconds without activity until the screen turns off and locks; 0 for never. Takes effect at the next login.</description>
+    </key>
+    <key name="sleep-after" type="u">
+      <default>0</default>
+      <summary>Sleep after</summary>
+      <description>Seconds without activity until the computer goes to sleep; 0 for never. Takes effect at the next login.</description>
+    </key>
+  </schema>
+</schemalist>
