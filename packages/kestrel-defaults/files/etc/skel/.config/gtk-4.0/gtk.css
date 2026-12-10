@@ -1,6 +1,6 @@
 /* Kestrel window controls: macOS-style traffic lights, the same in every GTK app.
- * Apps without a header bar (and Firefox, see policies.json) get them from the labwc
- * theme (themes/Kestrel).
+ * Apps without a header bar (and Firefox, see policies.json) get the window manager's
+ * title bar (decoration in /etc/kestrel/wayfire.ini).
  * The buttons stretch to the header bar's height, so the circle is drawn on the icon. */
 
 @define-color kestrel_close #f27a7a;

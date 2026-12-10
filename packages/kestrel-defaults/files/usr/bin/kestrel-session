@@ -6,5 +6,7 @@
 if [ -e /run/kestrel/host-cursor ]; then
   export XCURSOR_THEME=kestrel-hidden
 fi
+export XDG_CURRENT_DESKTOP=Kestrel
 
-exec labwc
+wayfire -c /etc/kestrel/wayfire.ini
+systemctl --user stop kestrel-session.target

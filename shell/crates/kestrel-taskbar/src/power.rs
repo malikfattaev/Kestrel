@@ -14,7 +14,7 @@ pub fn widget() -> gtk::MenuButton {
 
     let entries: [(&str, &str, fn()); 3] = [
         ("Log Out", "system-log-out-symbolic", || {
-            run("pkill", &["-x", "labwc"]);
+            run("pkill", &["-x", "wayfire"]);
         }),
         ("Restart", "system-reboot-symbolic", || {
             run("systemctl", &["reboot"]);
