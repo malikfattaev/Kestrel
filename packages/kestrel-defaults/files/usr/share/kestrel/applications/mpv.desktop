@@ -1,0 +1,5 @@
+# mpv comes with Celluloid, Kestrel's video player, which plays through it. The session
+# puts /usr/share/kestrel first in XDG_DATA_DIRS, so this entry hides mpv's own window
+# from app lists and "Open With".
+[Desktop Entry]
+Hidden=true

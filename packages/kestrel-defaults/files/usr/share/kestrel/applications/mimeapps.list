@@ -1,2 +1,16 @@
 [Default Applications]
 inode/directory=org.kestrel.Nest.desktop
+# Pictures, videos and music open in their viewers rather than the web browser or the
+# document viewer, which claim some of them too.
+image/avif=org.gnome.Loupe.desktop
+image/gif=org.gnome.Loupe.desktop
+image/jpeg=org.gnome.Loupe.desktop
+image/png=org.gnome.Loupe.desktop
+image/svg+xml=org.gnome.Loupe.desktop
+image/tiff=org.gnome.Loupe.desktop
+image/webp=org.gnome.Loupe.desktop
+video/ogg=io.github.celluloid_player.Celluloid.desktop
+video/webm=io.github.celluloid_player.Celluloid.desktop
+audio/flac=io.github.celluloid_player.Celluloid.desktop
+audio/ogg=io.github.celluloid_player.Celluloid.desktop
+audio/webm=io.github.celluloid_player.Celluloid.desktop
