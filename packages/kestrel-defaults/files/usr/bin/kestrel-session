@@ -26,6 +26,9 @@ if [ -e /run/kestrel/host-cursor ]; then
   printf '\n[input]\ncursor_theme = kestrel-hidden\n' >>"$config"
 fi
 wayfire -c "$config"
-systemctl --user stop kestrel-session.target
+# Takes the Kestrel session target and the session's services down with it. The portals
+# hold the graphical session target up themselves, so it has to be stopped by name, or
+# they would stay on the compositor that is gone and the next login gets no file dialogs.
+systemctl --user stop graphical-session.target
 exit
 }
