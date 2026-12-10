@@ -1,0 +1,13 @@
+[package]
+name = "kestrel-dock"
+description = "Kestrel dock"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+gtk.workspace = true
+gtk4-layer-shell.workspace = true
+glib-unix = "0.22"
+kestrel-style.workspace = true
+wayland-client = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
