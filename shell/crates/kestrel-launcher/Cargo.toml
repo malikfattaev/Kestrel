@@ -1,0 +1,11 @@
+[package]
+name = "kestrel-launcher"
+description = "Kestrel launcher: find and open apps from a search bar"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+gtk.workspace = true
+gtk4-layer-shell.workspace = true
+gio-unix = "0.22"
+kestrel-style.workspace = true

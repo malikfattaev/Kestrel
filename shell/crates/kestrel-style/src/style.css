@@ -8,6 +8,7 @@
 @define-color kestrel_border rgba(255, 255, 255, 0.10);
 
 window.kestrel-taskbar,
+window.kestrel-launcher,
 window.kestrel-desktop,
 window.kestrel-wallpaper {
   background: transparent;
@@ -193,6 +194,65 @@ button.app-button.active {
 button.app-button.active .app-indicator {
   background: @kestrel_accent;
   min-width: 16px;
+}
+
+/* ---------- Launcher ---------- */
+
+.launcher {
+  background: @kestrel_surface;
+  border: 1px solid @kestrel_border;
+  border-radius: 18px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+  color: @kestrel_text;
+  font-family: "Ubuntu";
+  min-width: 640px;
+  padding: 6px;
+}
+
+.launcher entry {
+  background: none;
+  border: none;
+  box-shadow: none;
+  color: @kestrel_text;
+  font-size: 20px;
+  min-height: 44px;
+  outline: none;
+  padding: 0 10px;
+}
+
+.launcher entry image {
+  color: @kestrel_text_dim;
+  -gtk-icon-size: 20px;
+  margin-right: 6px;
+}
+
+.launcher separator {
+  background: @kestrel_border;
+  margin: 4px 6px 6px;
+}
+
+.launcher-results {
+  background: none;
+}
+
+.launcher-results row {
+  border-radius: 10px;
+  padding: 6px 10px;
+}
+
+.launcher-results row:selected {
+  background: @kestrel_accent;
+  color: @kestrel_on_accent;
+}
+
+.launcher-name {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.launcher-kind {
+  font-size: 12px;
+  opacity: 0.7;
 }
 
 /* ---------- Desktop icons ---------- */

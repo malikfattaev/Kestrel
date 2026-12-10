@@ -21,6 +21,8 @@ trap 'kill -- "-$watcher" 2>/dev/null' EXIT
 
 # New app windows: one default size, centered.
 kestrel-placement &
+# Hidden until Super is pressed.
+kestrel-launcher --background &
 kestrel-desktop &
 desktop=$!
 kestrel-taskbar &
