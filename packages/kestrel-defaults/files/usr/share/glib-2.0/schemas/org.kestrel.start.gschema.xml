@@ -2,7 +2,7 @@
 <schemalist>
   <schema id="org.kestrel.start" path="/org/kestrel/start/">
     <key name="pinned-apps" type="as">
-      <default>['org.gnome.Nautilus.desktop', 'org.kestrel.About.desktop']</default>
+      <default>['org.gnome.Nautilus.desktop']</default>
       <summary>Apps pinned to the start menu</summary>
       <description>Desktop file ids of the apps the start menu shows before a search, in order.</description>
     </key>

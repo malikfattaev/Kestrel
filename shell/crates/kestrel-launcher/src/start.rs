@@ -1,7 +1,7 @@
 //! The start menu, above the start button: a search field, the apps pinned to the menu,
-//! and along the bottom the user, Settings and the power menu. Typing searches every app;
-//! the arrow keys move through the grid and Enter opens the selected app. Escape, a click
-//! elsewhere or opening something closes the menu.
+//! and along the bottom the user, About, Settings and the power menu. Typing searches
+//! every app; the arrow keys move through the grid and Enter opens the selected app.
+//! Escape, a click elsewhere or opening something closes the menu.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -20,8 +20,11 @@ use crate::{apps, power};
 
 const SCHEMA: &str = "org.kestrel.start";
 const PINNED_KEY: &str = "pinned-apps";
-/// The app the gear button opens.
-const SETTINGS_APP: &str = "org.kestrel.Settings.desktop";
+/// The round buttons beside the power button: their icon and the app each one opens.
+const SHORTCUTS: [(&str, &str); 2] = [
+    ("help-about-symbolic", "org.kestrel.About.desktop"),
+    ("emblem-system-symbolic", "org.kestrel.Settings.desktop"),
+];
 const COLUMNS: u32 = 5;
 const ROWS: u32 = 2;
 const ICON_SIZE: i32 = 40;
@@ -33,7 +36,8 @@ pub struct StartMenu {
     heading: Label,
     grid: FlowBox,
     empty: Label,
-    settings: Button,
+    /// The footer buttons that open an app, with that app's desktop id.
+    shortcuts: Vec<(Button, &'static str)>,
     power: MenuButton,
     pins: Option<gio::Settings>,
     /// Every app that can be opened, read again each time the menu shows.
@@ -75,17 +79,21 @@ impl StartMenu {
         body.append(&heading);
         body.append(&results);
 
-        let settings = Button::builder()
-            .icon_name("emblem-system-symbolic")
-            .build();
-        settings.add_css_class("start-action");
         let spacer = GBox::new(Orientation::Horizontal, 0);
         spacer.set_hexpand(true);
         let footer = GBox::new(Orientation::Horizontal, 4);
         footer.add_css_class("start-footer");
         footer.append(&user_badge());
         footer.append(&spacer);
-        footer.append(&settings);
+        let shortcuts = SHORTCUTS
+            .into_iter()
+            .map(|(icon, app)| {
+                let button = Button::builder().icon_name(icon).build();
+                button.add_css_class("start-action");
+                footer.append(&button);
+                (button, app)
+            })
+            .collect();
 
         let panel = GBox::new(Orientation::Vertical, 0);
         panel.add_css_class("start-menu");
@@ -132,7 +140,7 @@ impl StartMenu {
                 heading,
                 grid,
                 empty,
-                settings,
+                shortcuts,
                 power,
                 pins: start_settings(),
                 apps: RefCell::default(),
@@ -163,16 +171,19 @@ impl StartMenu {
             self,
             move |_, child| menu.open(child.index())
         ));
-        self.settings.connect_clicked(glib::clone!(
-            #[weak(rename_to = menu)]
-            self,
-            move |_| {
-                if let Some(app) = DesktopAppInfo::new(SETTINGS_APP) {
-                    apps::open(&app, &menu.window);
+        for (button, app) in &self.shortcuts {
+            let app = *app;
+            button.connect_clicked(glib::clone!(
+                #[weak(rename_to = menu)]
+                self,
+                move |_| {
+                    if let Some(app) = DesktopAppInfo::new(app) {
+                        apps::open(&app, &menu.window);
+                    }
+                    menu.hide();
                 }
-                menu.hide();
-            }
-        ));
+            ));
+        }
 
         let keys = EventControllerKey::new();
         keys.set_propagation_phase(PropagationPhase::Capture);
@@ -233,8 +244,9 @@ impl StartMenu {
         self.apps.replace(apps::all());
         self.entry.set_text("");
         self.update();
-        self.settings
-            .set_sensitive(DesktopAppInfo::new(SETTINGS_APP).is_some());
+        for (button, app) in &self.shortcuts {
+            button.set_sensitive(DesktopAppInfo::new(app).is_some());
+        }
         self.window.present();
         self.entry.grab_focus();
     }
