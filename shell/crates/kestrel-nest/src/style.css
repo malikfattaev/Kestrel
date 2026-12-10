@@ -54,8 +54,8 @@
   margin: 12px 6px 2px;
 }
 
-.navigation-sidebar row:first-child .nest-heading {
-  margin-top: 0;
+.navigation-sidebar row.apart {
+  margin-top: 14px;
 }
 
 button.eject {

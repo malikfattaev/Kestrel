@@ -65,9 +65,9 @@ pub fn network() -> gio::File {
 /// Those of the user's folders that exist, in the order given.
 pub fn user_folders(folders: &[glib::UserDirectory]) -> Vec<gio::File> {
     let home = glib::home_dir();
-    [Desktop, Documents, Downloads, Music, Pictures, Videos]
-        .into_iter()
-        .filter_map(glib::user_special_dir)
+    folders
+        .iter()
+        .filter_map(|folder| glib::user_special_dir(*folder))
         .filter(|path| path != &home && path.is_dir())
         .map(gio::File::for_path)
         .collect()

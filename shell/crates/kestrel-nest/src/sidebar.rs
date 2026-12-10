@@ -164,29 +164,35 @@ impl Sidebar {
 
     fn rebuild(&self) {
         self.list.remove_all();
-        let mut rows = Vec::new();
-        self.heading("Favorites");
-        let mut favorites = vec![
-            Place::Location(Location::Folder(places::home())),
-            Place::Location(Location::Applications),
-        ];
-        favorites.extend(
-            places::user_folders()
+        use glib::UserDirectory::{Desktop, Documents, Downloads, Music, Pictures, Videos};
+        let folders = |folders: &[glib::UserDirectory]| {
+            places::user_folders(folders)
                 .into_iter()
-                .map(|folder| Place::Location(Location::Folder(folder))),
-        );
-        // Bookmarks other apps added for the same folders show once.
+                .map(|folder| Place::Location(Location::Folder(folder)))
+        };
+        let mut rows = Vec::new();
+        let mut add = |place: Place| rows.push((self.row(&place), place));
+
+        add(Place::Location(Location::Folder(places::home())));
+
+        let mut favorites: Vec<Place> = folders(&[Desktop, Documents]).collect();
+        favorites.push(Place::Location(Location::Applications));
+        favorites.extend(folders(&[Downloads]));
+        let media: Vec<Place> = folders(&[Pictures, Videos, Music]).collect();
+        // Bookmarks other apps added for folders already listed show once.
         for (file, label) in bookmarks() {
-            let listed = favorites
-                .iter()
-                .any(|place| place.location() == Some(Location::Folder(file.clone())));
+            let location = Some(Location::Folder(file.clone()));
+            let listed = file.equal(&places::home())
+                || favorites.iter().chain(&media).any(|place| place.location() == location);
             if !listed {
                 favorites.push(Place::Bookmark(file, label));
             }
         }
-        favorites.push(Place::Location(Location::Folder(places::trash())));
-        for place in favorites {
-            rows.push((self.row(&place), place));
+        self.heading("Favorites");
+        favorites.into_iter().for_each(&mut add);
+        if !media.is_empty() {
+            self.heading("Media");
+            media.into_iter().for_each(&mut add);
         }
 
         self.heading("Locations");
@@ -207,9 +213,13 @@ impl Sidebar {
                 locations.push(Place::Mount(mount));
             }
         }
-        for place in locations {
-            rows.push((self.row(&place), place));
-        }
+        locations.into_iter().for_each(&mut add);
+
+        // The Trash stands apart, at the end.
+        let trash = Place::Location(Location::Folder(places::trash()));
+        let row = self.row(&trash);
+        row.add_css_class("apart");
+        rows.push((row, trash));
         self.rows.replace(rows);
         let selected = self.selected.borrow().clone();
         if let Some(location) = selected {
