@@ -9,6 +9,8 @@ mod sound;
 mod start;
 mod windows;
 
+kestrel_style::link_layer_shell_first!();
+
 use gtk::prelude::*;
 use gtk::{
     Application, ApplicationWindow, ArrowType, Box as GBox, CenterBox, MenuButton, Orientation,

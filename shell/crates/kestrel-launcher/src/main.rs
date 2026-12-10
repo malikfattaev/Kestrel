@@ -10,6 +10,8 @@ mod power;
 mod search;
 mod start;
 
+kestrel_style::link_layer_shell_first!();
+
 use std::cell::Cell;
 use std::rc::Rc;
 

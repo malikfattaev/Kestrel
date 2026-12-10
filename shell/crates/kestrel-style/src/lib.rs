@@ -16,6 +16,18 @@ pub const TASKBAR_WINDOW_GAP: i32 = 3;
 
 const CSS: &str = include_str!("style.css");
 
+/// Links gtk4-layer-shell ahead of every other library of the program that calls this, at
+/// the top of its main file. The library stands in for functions of libwayland-client,
+/// which only works if it is loaded first; left to the linker, the order changes with the
+/// code, and the program's panels then open as ordinary windows.
+#[macro_export]
+macro_rules! link_layer_shell_first {
+    () => {
+        #[link(name = "gtk4-layer-shell")]
+        unsafe extern "C" {}
+    };
+}
+
 /// Installs the Kestrel stylesheet for the whole process.
 pub fn load() {
     let provider = CssProvider::new();

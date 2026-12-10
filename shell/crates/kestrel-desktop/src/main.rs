@@ -4,6 +4,8 @@ mod grid;
 mod icons;
 mod wallpaper;
 
+kestrel_style::link_layer_shell_first!();
+
 use gtk::prelude::*;
 use gtk::{Application, glib};
 
