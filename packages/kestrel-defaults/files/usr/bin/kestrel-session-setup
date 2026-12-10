@@ -19,19 +19,6 @@ setsid kestrel-display --watch &
 watcher=$!
 trap 'kill -- "-$watcher" 2>/dev/null' EXIT
 
-# The screen locks after a while without activity and before the computer sleeps, however
-# it is put to sleep; and the computer sleeps after a longer while. 0 stands for never.
-after() {
-  gsettings get org.kestrel.power "$1" | sed 's/^uint32 //'
-}
-lock_after=$(after lock-after)
-sleep_after=$(after sleep-after)
-set -- before-sleep kestrel-lock lock kestrel-lock
-[ "${lock_after:-0}" -gt 0 ] && set -- "$@" timeout "$lock_after" kestrel-lock
-[ "${sleep_after:-0}" -gt 0 ] && set -- "$@" timeout "$sleep_after" 'systemctl suspend'
-# -w: sleep waits until the screen is locked.
-swayidle -w "$@" &
-
 # New app windows: one default size, centered.
 kestrel-placement &
 # Hidden until Super is pressed.

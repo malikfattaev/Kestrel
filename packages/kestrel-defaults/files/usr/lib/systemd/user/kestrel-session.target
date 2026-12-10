@@ -2,5 +2,5 @@
 Description=Kestrel session
 Documentation=man:systemd.special(7)
 BindsTo=graphical-session.target
-Wants=graphical-session-pre.target
+Wants=graphical-session-pre.target kestrel-idle.service
 After=graphical-session-pre.target
