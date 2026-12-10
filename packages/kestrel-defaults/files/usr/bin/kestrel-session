@@ -3,6 +3,12 @@
 
 export XDG_CURRENT_DESKTOP=Kestrel
 
+# In a virtual machine GTK's GPU renderer waits about 0.4 s on every new window while the
+# host compiles its shaders; drawing on the CPU opens windows and menus twice as fast.
+if [ -d /sys/module/virtio_gpu ]; then
+  export GSK_RENDERER=cairo
+fi
+
 # Wayfire reloads its config file whenever it changes, which resets the display scaling
 # kestrel-display sets. It runs on a copy, so updating the file mid-session (a package
 # upgrade) takes effect at the next login instead.
