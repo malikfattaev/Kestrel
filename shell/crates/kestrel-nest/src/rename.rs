@@ -140,7 +140,11 @@ pub async fn many(parent: &impl IsA<gtk::Widget>, items: Vec<Item>) -> Option<Ve
                     Mode::Replace => item.name.replace(find.text().as_str(), &replacement.text()),
                     Mode::Number => {
                         let extension = if item.is_folder { "" } else { split_name(&item.name).1 };
-                        format!("{} {}{extension}", name.text().trim(), first + i as u64)
+                        let number = first + i as u64;
+                        match name.text().trim() {
+                            "" => format!("{number}{extension}"),
+                            name => format!("{name} {number}{extension}"),
+                        }
                     }
                 })
                 .collect()
