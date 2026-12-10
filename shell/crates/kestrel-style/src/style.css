@@ -174,15 +174,8 @@ button.dock-item.running .dock-indicator {
 
 /* ---------- Desktop icons ---------- */
 
-flowbox.desktop-grid {
-  background: none;
-  padding: 10px 14px;
-}
-
-flowbox.desktop-grid > flowboxchild {
-  background: none;
-  min-width: 96px;
-  padding: 6px 4px;
+.desktop-item {
+  padding: 6px 0;
 }
 
 /* Selection marks the icon and the name separately, like Finder. */
@@ -200,11 +193,11 @@ flowbox.desktop-grid > flowboxchild {
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.65);
 }
 
-flowbox.desktop-grid > flowboxchild:selected .desktop-item image {
+.desktop-item.selected image {
   background: rgba(255, 255, 255, 0.14);
 }
 
-flowbox.desktop-grid > flowboxchild:selected .desktop-item label {
+.desktop-item.selected label {
   background: @kestrel_accent;
   color: @kestrel_on_accent;
   text-shadow: none;

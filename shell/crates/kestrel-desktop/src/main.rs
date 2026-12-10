@@ -1,5 +1,6 @@
 //! Kestrel desktop: the wallpaper and the icons of the user's Desktop folder.
 
+mod grid;
 mod icons;
 mod wallpaper;
 
