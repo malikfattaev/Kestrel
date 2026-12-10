@@ -476,7 +476,7 @@ impl Worker {
         if exists(&target) {
             let folders = is_dir(source) && is_dir(&target);
             let name = display(&target);
-            match self.ask(name, folders) {
+            match self.ask(name.clone(), folders) {
                 Choice::Skip | Choice::Cancel => {
                     self.skip(source);
                     return None;
@@ -494,6 +494,13 @@ impl Worker {
                 Choice::Replace | Choice::Merge => {
                     self.lossy = true;
                     if is_dir(&target) || is_dir(source) {
+                    // Clearing the place would delete what is to go there.
+                    if source.has_prefix(&target) {
+                        self.errors.push(format!(
+                            "Couldn't replace “{name}”: the item to put there is inside it"
+                        ));
+                        return None;
+                    }
                         if !self.delete_tree(&target) {
                             return None;
                         }
@@ -986,4 +993,32 @@ pub fn unique(folder: &gio::File, name: &str, dir: bool, mark: &str) -> gio::Fil
         .map(candidate)
         .find(|file| !exists(file))
         .unwrap_or_else(|| folder.child(name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replacing_a_folder_keeps_the_item_inside_it() {
+        let top = std::env::temp_dir().join(format!("nest-test-{}", std::process::id()));
+        let inner = top.join("A").join("A");
+        std::fs::create_dir_all(&inner).unwrap();
+        std::fs::write(inner.join("note.txt"), "kept").unwrap();
+
+        let (sender, _receiver) = async_channel::unbounded();
+        let mut worker = Worker::new(sender, gio::Cancellable::new());
+        worker.folder_policy = Some(Choice::Replace);
+        let outcome = worker.run(Job::Copy {
+            sources: vec![gio::File::for_path(&inner)],
+            folder: gio::File::for_path(&top),
+        });
+
+        assert_eq!(outcome.errors.len(), 1);
+        assert_eq!(
+            std::fs::read_to_string(inner.join("note.txt")).unwrap(),
+            "kept"
+        );
+        std::fs::remove_dir_all(top).unwrap();
+    }
 }
