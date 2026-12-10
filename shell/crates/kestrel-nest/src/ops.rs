@@ -280,7 +280,10 @@ impl Worker {
             total: 0,
             done: 0,
             counting_bytes: false,
-            last_report: Instant::now(),
+            // The first report goes out at once.
+            last_report: Instant::now()
+                .checked_sub(REPORT_EVERY)
+                .unwrap_or_else(Instant::now),
             file_policy: None,
             folder_policy: None,
             errors: Vec::new(),
@@ -796,13 +799,16 @@ impl Worker {
             self.fail("extract", archive, &err);
             return None;
         }
-        self.report(|| "Extracting…".into());
+        let scratch_path = scratch.path()?;
         let mut command = Command::new("bsdtar");
-        command.arg("-xf").arg(&path).arg("-C").arg(scratch.path()?);
+        command.arg("-xf").arg(&path).arg("-C").arg(&scratch_path);
         if let Err(err) = self.command(command) {
-            self.errors
-                .push(format!("Couldn't extract “{name}”: {err}"));
-            self.delete_tree(&scratch);
+            if !self.cancelled() {
+                self.errors
+                    .push(format!("Couldn't extract “{name}”: {err}"));
+            }
+            // Removed even when cancelled.
+            let _ = std::fs::remove_dir_all(&scratch_path);
             return None;
         }
         let items = self.children(&scratch);
@@ -830,8 +836,8 @@ impl Worker {
                     .map(|()| target)
             }
         };
-        if exists(&scratch) {
-            self.delete_tree(&scratch);
+        if scratch_path.exists() {
+            let _ = std::fs::remove_dir_all(&scratch_path);
         }
         match result {
             Ok(target) => Some(target),
@@ -850,7 +856,6 @@ impl Worker {
         };
         let target = unique(folder, &name, false, "");
         let path = target.path()?;
-        self.report(|| "Compressing…".into());
         let mut command = Command::new("bsdtar");
         command.arg("-a").arg("-cf").arg(&path);
         for file in files {
@@ -864,10 +869,12 @@ impl Worker {
         match self.command(command) {
             Ok(()) => Some(target),
             Err(err) => {
-                self.errors.push(format!(
-                    "Couldn't compress {}: {err}",
-                    crate::files::describe(files)
-                ));
+                if !self.cancelled() {
+                    self.errors.push(format!(
+                        "Couldn't compress {}: {err}",
+                        crate::files::describe(files)
+                    ));
+                }
                 let _ = std::fs::remove_file(path);
                 None
             }

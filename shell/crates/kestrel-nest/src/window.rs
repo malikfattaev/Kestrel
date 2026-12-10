@@ -805,7 +805,7 @@ impl Window {
             text.append(&title);
             text.append(&bar);
             text.append(&detail);
-            let cancel = gtk::Button::from_icon_name("process-stop-symbolic");
+            let cancel = gtk::Button::from_icon_name("window-close-symbolic");
             cancel.add_css_class("flat");
             cancel.add_css_class("circular");
             cancel.set_valign(gtk::Align::Center);
@@ -836,6 +836,15 @@ impl Window {
                 window.refresh_progress();
                 glib::ControlFlow::Continue
             });
+            // The pie redraws with the screen, so its arc turns smoothly.
+            self.pie.add_tick_callback(|pie, _| {
+                pie.queue_draw();
+                if ops::tasks().shown().is_empty() {
+                    glib::ControlFlow::Break
+                } else {
+                    glib::ControlFlow::Continue
+                }
+            });
         }
     }
 
@@ -847,7 +856,6 @@ impl Window {
             }
             detail.set_text(&task.detail.borrow());
         }
-        self.pie.queue_draw();
     }
 
     // Opening.
@@ -1627,46 +1635,39 @@ fn main_menu() -> gtk::MenuButton {
         .build()
 }
 
-/// The progress of all operations as one pie.
+/// The progress of all operations as one pie; an arc goes round while it is unknown.
 fn draw_pie(area: &gtk::DrawingArea, cr: &gtk::cairo::Context, width: i32, height: i32) {
+    use std::f64::consts::{FRAC_PI_2, TAU};
     let tasks = ops::tasks().shown();
     let known: Vec<f64> = tasks
         .iter()
         .filter_map(|task| task.fraction.get())
         .collect();
-    let fraction = if known.is_empty() {
-        0.0
-    } else {
-        known.iter().sum::<f64>() / known.len() as f64
-    };
     let color = area.color();
-    let (cx, cy) = (f64::from(width) / 2.0, f64::from(height) / 2.0);
-    let radius = cx.min(cy) - 1.0;
-    cr.set_source_rgba(
-        f64::from(color.red()),
-        f64::from(color.green()),
-        f64::from(color.blue()),
-        0.25,
-    );
-    cr.arc(cx, cy, radius, 0.0, std::f64::consts::TAU);
-    let _ = cr.fill();
-    if fraction > 0.0 {
+    let paint = |alpha: f64| {
         cr.set_source_rgba(
             f64::from(color.red()),
             f64::from(color.green()),
             f64::from(color.blue()),
-            1.0,
+            alpha,
         );
-        let start = -std::f64::consts::FRAC_PI_2;
-        cr.move_to(cx, cy);
-        cr.arc(
-            cx,
-            cy,
-            radius,
-            start,
-            start + fraction * std::f64::consts::TAU,
-        );
-        cr.close_path();
-        let _ = cr.fill();
+    };
+    let (cx, cy) = (f64::from(width) / 2.0, f64::from(height) / 2.0);
+    let radius = cx.min(cy) - 1.0;
+    paint(0.25);
+    cr.arc(cx, cy, radius, 0.0, TAU);
+    let _ = cr.fill();
+    paint(1.0);
+    if known.is_empty() {
+        let turn = (glib::monotonic_time() as f64 / 1_000_000.0).fract() * TAU;
+        cr.set_line_width(2.0);
+        cr.arc(cx, cy, radius - 1.0, turn, turn + FRAC_PI_2);
+        let _ = cr.stroke();
+        return;
     }
+    let fraction = known.iter().sum::<f64>() / known.len() as f64;
+    cr.move_to(cx, cy);
+    cr.arc(cx, cy, radius, -FRAC_PI_2, -FRAC_PI_2 + fraction * TAU);
+    cr.close_path();
+    let _ = cr.fill();
 }
