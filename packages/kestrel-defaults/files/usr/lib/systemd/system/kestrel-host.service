@@ -1,0 +1,13 @@
+[Unit]
+Description=Kestrel host integration options
+ConditionCredential=kestrel.host-cursor
+Before=systemd-user-sessions.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ImportCredential=kestrel.*
+ExecStart=/usr/bin/install -D -m 0644 ${CREDENTIALS_DIRECTORY}/kestrel.host-cursor /run/kestrel/host-cursor
+
+[Install]
+WantedBy=multi-user.target
