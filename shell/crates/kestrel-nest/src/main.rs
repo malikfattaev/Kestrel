@@ -34,7 +34,14 @@ const ACCELS: [(&str, &[&str]); 18] = [
     ("win.close", &["<Control>w"]),
     ("win.new-tab", &["<Control>t"]),
     ("win.next-tab", &["<Control>Tab", "<Control>Page_Down"]),
-    ("win.previous-tab", &["<Control><Shift>Tab", "<Control><Shift>ISO_Left_Tab", "<Control>Page_Up"]),
+    (
+        "win.previous-tab",
+        &[
+            "<Control><Shift>Tab",
+            "<Control><Shift>ISO_Left_Tab",
+            "<Control>Page_Up",
+        ],
+    ),
     ("win.back", &["<Alt>Left", "Back"]),
     ("win.forward", &["<Alt>Right", "Forward"]),
     ("win.up", &["<Alt>Up"]),
@@ -45,7 +52,10 @@ const ACCELS: [(&str, &[&str]); 18] = [
     ("win.new-folder", &["<Control><Shift>n"]),
     ("win.view::grid", &["<Control>1"]),
     ("win.view::list", &["<Control>2"]),
-    ("win.zoom-in", &["<Control>plus", "<Control>equal", "<Control>KP_Add"]),
+    (
+        "win.zoom-in",
+        &["<Control>plus", "<Control>equal", "<Control>KP_Add"],
+    ),
     ("win.zoom-out", &["<Control>minus", "<Control>KP_Subtract"]),
     ("win.zoom-reset", &["<Control>0", "<Control>KP_0"]),
 ];

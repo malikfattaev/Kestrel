@@ -32,7 +32,11 @@ enum Flavor {
 
 impl Flavor {
     fn for_size(size: i32) -> Self {
-        if size <= 128 { Self::Normal } else { Self::Large }
+        if size <= 128 {
+            Self::Normal
+        } else {
+            Self::Large
+        }
     }
 
     fn name(self) -> &'static str {
@@ -281,7 +285,14 @@ fn sandboxed(exec: &str, path: &Path, scratch: &Path, pixels: i32) -> Option<Pat
         .args(["--ro-bind-try", "/etc/ld.so.cache", "/etc/ld.so.cache"])
         .args(["--ro-bind-try", "/etc/fonts", "/etc/fonts"])
         .args(["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"])
-        .args(["--setenv", "HOME", "/tmp", "--setenv", "GIO_USE_VFS", "local"]);
+        .args([
+            "--setenv",
+            "HOME",
+            "/tmp",
+            "--setenv",
+            "GIO_USE_VFS",
+            "local",
+        ]);
     // The system's own folders, the way it has them: links into /usr, or folders.
     for folder in ["/lib", "/lib64", "/bin", "/sbin"] {
         if let Ok(target) = std::fs::read_link(folder) {
@@ -375,11 +386,13 @@ fn thumbnailers() -> HashMap<String, String> {
                 continue;
             }
             const GROUP: &str = "Thumbnailer Entry";
-            let installed = file
-                .string(GROUP, "TryExec")
-                .map_or(true, |program| glib::find_program_in_path(program).is_some());
-            let (Ok(exec), Ok(types)) = (file.string(GROUP, "Exec"), file.string_list(GROUP, "MimeType"))
-            else {
+            let installed = file.string(GROUP, "TryExec").map_or(true, |program| {
+                glib::find_program_in_path(program).is_some()
+            });
+            let (Ok(exec), Ok(types)) = (
+                file.string(GROUP, "Exec"),
+                file.string_list(GROUP, "MimeType"),
+            ) else {
                 continue;
             };
             if !installed {

@@ -180,7 +180,12 @@ impl FolderList {
         self.items.extend_from_slice(&added);
     }
 
-    fn changed(self: &Rc<Self>, file: &gio::File, other: Option<&gio::File>, event: gio::FileMonitorEvent) {
+    fn changed(
+        self: &Rc<Self>,
+        file: &gio::File,
+        other: Option<&gio::File>,
+        event: gio::FileMonitorEvent,
+    ) {
         use gio::FileMonitorEvent as E;
         // The folder reports changes to itself too, such as a new subfolder raising its
         // link count: it is not one of its own items.

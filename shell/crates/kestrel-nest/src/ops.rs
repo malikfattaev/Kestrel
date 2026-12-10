@@ -910,7 +910,12 @@ impl Worker {
         let mut command = Command::new("bsdtar");
         // Names go in as "./name", which the archive then drops: bsdtar would take a name
         // starting with "-" for an option and one starting with "@" for an archive.
-        command.arg("-a").arg("-cf").arg(&path).arg("-s").arg("|^\\./||");
+        command
+            .arg("-a")
+            .arg("-cf")
+            .arg(&path)
+            .arg("-s")
+            .arg("|^\\./||");
         for file in files {
             let (Some(parent), Some(name)) =
                 (file.parent().and_then(|p| p.path()), file.basename())

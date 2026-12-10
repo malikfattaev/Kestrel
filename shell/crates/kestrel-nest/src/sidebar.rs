@@ -183,7 +183,10 @@ impl Sidebar {
         for (file, label) in bookmarks() {
             let location = Some(Location::Folder(file.clone()));
             let listed = file.equal(&places::home())
-                || favorites.iter().chain(&media).any(|place| place.location() == location);
+                || favorites
+                    .iter()
+                    .chain(&media)
+                    .any(|place| place.location() == location);
             if !listed {
                 favorites.push(Place::Bookmark(file, label));
             }

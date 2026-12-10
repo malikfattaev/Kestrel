@@ -618,7 +618,8 @@ impl Window {
         if let Some(selected) = self.tab_view.selected_page() {
             let position = self.tab_view.page_position(&selected);
             let next = (position + step).rem_euclid(pages);
-            self.tab_view.set_selected_page(&self.tab_view.nth_page(next));
+            self.tab_view
+                .set_selected_page(&self.tab_view.nth_page(next));
         }
     }
 
@@ -1374,7 +1375,9 @@ impl Window {
         }
         let is_folder = matches!(kind, NewItem::Folder);
         let template_name = match &kind {
-            NewItem::Template(template) => template.basename().map(|name| name.display().to_string()),
+            NewItem::Template(template) => {
+                template.basename().map(|name| name.display().to_string())
+            }
             _ => None,
         };
         let (heading, initial) = match &kind {
@@ -1955,7 +1958,9 @@ fn templates_menu() -> Option<gio::Menu> {
             .flatten()
             .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
             .collect();
-        entries.sort_by_key(|entry| glib::FilenameCollationKey::from(entry.file_name().to_string_lossy()));
+        entries.sort_by_key(|entry| {
+            glib::FilenameCollationKey::from(entry.file_name().to_string_lossy())
+        });
         let menu = gio::Menu::new();
         for entry in entries {
             let path = entry.path();
@@ -1969,7 +1974,10 @@ fn templates_menu() -> Option<gio::Menu> {
             let label = files::split_name(&name).0.to_owned();
             let item = gio::MenuItem::new(Some(&label), None);
             let uri = gio::File::for_path(&path).uri();
-            item.set_action_and_target_value(Some("win.new-from-template"), Some(&uri.to_variant()));
+            item.set_action_and_target_value(
+                Some("win.new-from-template"),
+                Some(&uri.to_variant()),
+            );
             menu.append_item(&item);
         }
         (menu.n_items() > 0).then_some(menu)
@@ -2032,8 +2040,16 @@ fn main_menu() -> gtk::MenuButton {
     menu.append_section(None, &view_options());
     let zoom = gio::Menu::new();
     zoom.append_item(&menu_item("Zoom In", "win.zoom-in", Some("<Control>plus")));
-    zoom.append_item(&menu_item("Zoom Out", "win.zoom-out", Some("<Control>minus")));
-    zoom.append_item(&menu_item("Reset Size", "win.zoom-reset", Some("<Control>0")));
+    zoom.append_item(&menu_item(
+        "Zoom Out",
+        "win.zoom-out",
+        Some("<Control>minus"),
+    ));
+    zoom.append_item(&menu_item(
+        "Reset Size",
+        "win.zoom-reset",
+        Some("<Control>0"),
+    ));
     menu.append_section(None, &zoom);
     gtk::MenuButton::builder()
         .icon_name("open-menu-symbolic")

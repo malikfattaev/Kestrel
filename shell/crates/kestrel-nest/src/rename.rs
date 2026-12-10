@@ -27,7 +27,10 @@ enum Mode {
 }
 
 /// Asks how to rename the items; gives the items whose names change, with their new names.
-pub async fn many(parent: &impl IsA<gtk::Widget>, items: Vec<Item>) -> Option<Vec<(gio::File, String)>> {
+pub async fn many(
+    parent: &impl IsA<gtk::Widget>,
+    items: Vec<Item>,
+) -> Option<Vec<(gio::File, String)>> {
     let items = Rc::new(items);
     let first_stem = items
         .first()
@@ -55,7 +58,10 @@ pub async fn many(parent: &impl IsA<gtk::Widget>, items: Vec<Item>) -> Option<Ve
     replace_group.add(&find);
     replace_group.add(&replacement);
 
-    let name = adw::EntryRow::builder().title("Name").text(&first_stem).build();
+    let name = adw::EntryRow::builder()
+        .title("Name")
+        .text(&first_stem)
+        .build();
     let start = adw::SpinRow::with_range(0.0, 1_000_000.0, 1.0);
     start.set_title("Start Numbers At");
     start.set_value(1.0);
@@ -139,7 +145,11 @@ pub async fn many(parent: &impl IsA<gtk::Widget>, items: Vec<Item>) -> Option<Ve
                     Mode::Replace if find.text().is_empty() => item.name.clone(),
                     Mode::Replace => item.name.replace(find.text().as_str(), &replacement.text()),
                     Mode::Number => {
-                        let extension = if item.is_folder { "" } else { split_name(&item.name).1 };
+                        let extension = if item.is_folder {
+                            ""
+                        } else {
+                            split_name(&item.name).1
+                        };
                         let number = first + i as u64;
                         match name.text().trim() {
                             "" => format!("{number}{extension}"),
@@ -174,15 +184,23 @@ pub async fn many(parent: &impl IsA<gtk::Widget>, items: Vec<Item>) -> Option<Ve
             let trouble = trouble(&items, &names);
             problem.set_visible(trouble.is_some());
             problem.set_text(trouble.as_deref().unwrap_or_default());
-            let changes = items.iter().zip(&names).any(|(item, new)| item.name != *new);
+            let changes = items
+                .iter()
+                .zip(&names)
+                .any(|(item, new)| item.name != *new);
             rename.set_sensitive(trouble.is_none() && changes);
         })
     };
     update();
 
     let switch = {
-        let (mode, settings, update, find, name) =
-            (Rc::clone(&mode), settings.clone(), Rc::clone(&update), find.clone(), name.clone());
+        let (mode, settings, update, find, name) = (
+            Rc::clone(&mode),
+            settings.clone(),
+            Rc::clone(&update),
+            find.clone(),
+            name.clone(),
+        );
         move |to: Mode| {
             mode.set(to);
             settings.set_visible_child_name(match to {

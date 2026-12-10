@@ -79,7 +79,8 @@ impl View {
                         .is_some_and(|info| !files::is_hidden(info))
             }
         ));
-        let filtered = gtk::FilterListModel::new(Some(directory.items.clone()), Some(filter.clone()));
+        let filtered =
+            gtk::FilterListModel::new(Some(directory.items.clone()), Some(filter.clone()));
         let sort = Rc::new(Cell::new((
             SortBy::from_id(&settings.string("sort-by")),
             settings.boolean("sort-descending"),
@@ -119,7 +120,11 @@ impl View {
             for by in SortBy::ALL {
                 let column = gtk::ColumnViewColumn::builder()
                     .title(by.label())
-                    .factory(&list_factory(this.clone(), Some(by), settings.int("list-icon-size")))
+                    .factory(&list_factory(
+                        this.clone(),
+                        Some(by),
+                        settings.int("list-icon-size"),
+                    ))
                     .sorter(&gtk::CustomSorter::new(|_, _| gtk::Ordering::Equal))
                     .resizable(true)
                     .expand(by == SortBy::Name)
