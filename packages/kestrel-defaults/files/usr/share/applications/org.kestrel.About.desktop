@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=About Kestrel
+Comment=See the system version and this computer's details
+Exec=kestrel-about
+Icon=kestrel
+Categories=System;
+Keywords=system;version;computer;hardware;memory;disk;
+StartupNotify=true
