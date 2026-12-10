@@ -4,7 +4,6 @@
 mod apps;
 mod clock;
 mod network;
-mod power;
 mod sound;
 mod start;
 mod windows;
@@ -15,13 +14,9 @@ use gtk::{
     Popover, Widget, gdk, glib,
 };
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
+use kestrel_style::{TASKBAR_MARGIN, TASKBAR_WINDOW_GAP};
 
 use windows::Windows;
-
-/// Space between the taskbar and maximized windows above it.
-const WINDOW_GAP: i32 = 3;
-/// Space between the taskbar and the screen edges.
-const SCREEN_MARGIN: i32 = 8;
 
 fn main() -> glib::ExitCode {
     let app = Application::builder()
@@ -52,17 +47,16 @@ fn build(app: &Application) {
     tray.add_css_class("tray");
     tray.append(&network::widget());
     tray.append(&sound::widget());
-    tray.append(&power::widget());
     tray.append(&clock::widget());
 
     let bar = CenterBox::new();
     bar.add_css_class("taskbar");
     // The window reserves its whole height, so the top margin is the gap to windows.
-    bar.set_margin_top(WINDOW_GAP);
-    bar.set_margin_bottom(SCREEN_MARGIN);
-    bar.set_margin_start(SCREEN_MARGIN);
-    bar.set_margin_end(SCREEN_MARGIN);
-    bar.set_start_widget(Some(&start::button(windows.clone())));
+    bar.set_margin_top(TASKBAR_WINDOW_GAP);
+    bar.set_margin_bottom(TASKBAR_MARGIN);
+    bar.set_margin_start(TASKBAR_MARGIN);
+    bar.set_margin_end(TASKBAR_MARGIN);
+    bar.set_start_widget(Some(&start::button()));
     bar.set_center_widget(Some(&apps::widget(windows)));
     bar.set_end_widget(Some(&tray));
 

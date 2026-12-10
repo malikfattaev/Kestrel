@@ -1,55 +1,66 @@
-//! The start button at the left end of the taskbar. It stands for the file manager: it
-//! switches to the file manager's window, minimizes it if already in front, or opens home.
+//! The start button at the left end of the taskbar. It opens and closes the start menu,
+//! which kestrel-launcher shows, and stays lit while the menu is open.
 
-use std::rc::Rc;
+use std::cell::RefCell;
 
-use gio_unix::DesktopAppInfo;
 use gtk::prelude::*;
 use gtk::{Button, Image, gio, glib};
 
-use crate::apps::{launch_context, owns};
-use crate::windows::Windows;
-
 const ICON: &str = "kestrel-start";
 const ICON_SIZE: i32 = 24;
+/// Where kestrel-launcher exports its actions, as every GApplication does.
+const LAUNCHER: &str = "org.kestrel.Launcher";
+const LAUNCHER_PATH: &str = "/org/kestrel/Launcher";
+const ACTIONS_INTERFACE: &str = "org.gtk.Actions";
+/// Its action that shows or hides the start menu; its state tells whether it shows.
+const START_MENU: &str = "start-menu";
 
-/// The app that opens folders.
-pub fn file_manager() -> Option<DesktopAppInfo> {
-    gio::AppInfo::default_for_type("inode/directory", false)?
-        .downcast::<DesktopAppInfo>()
-        .ok()
-}
-
-pub fn button(windows: Option<Rc<Windows>>) -> Button {
+pub fn button() -> Button {
     let icon = Image::from_icon_name(ICON);
     icon.set_pixel_size(ICON_SIZE);
-
-    let button = Button::builder().child(&icon).tooltip_text("Files").build();
+    let button = Button::builder().child(&icon).tooltip_text("Start").build();
     button.add_css_class("start");
-    if let Some(windows) = &windows {
-        // The file manager's windows minimize into the start button.
-        windows.connect_changed(glib::clone!(
+
+    let bus = match gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) {
+        Ok(bus) => bus,
+        Err(err) => {
+            eprintln!("kestrel-taskbar: no session bus, the start menu cannot open: {err}");
+            return button;
+        }
+    };
+
+    // The action's state changes arrive in the action group's Changed signal:
+    // (removed, enabled changes, state changes, added).
+    let subscription = bus.subscribe_to_signal(
+        Some(LAUNCHER),
+        Some(ACTIONS_INTERFACE),
+        Some("Changed"),
+        Some(LAUNCHER_PATH),
+        None,
+        gio::DBusSignalFlags::NONE,
+        glib::clone!(
             #[weak]
             button,
-            move |windows| {
-                if let Some(file_manager) = file_manager() {
-                    windows.minimize_into(&button, |window| owns(&file_manager, window));
+            move |signal| {
+                let open = signal.parameters.try_child_value(2).and_then(|states| {
+                    glib::VariantDict::new(Some(&states))
+                        .lookup::<bool>(START_MENU)
+                        .ok()
+                        .flatten()
+                });
+                match open {
+                    Some(true) => button.add_css_class("open"),
+                    Some(false) => button.remove_css_class("open"),
+                    None => {}
                 }
             }
-        ));
-    }
-    button.connect_clicked(move |_| {
-        let file_manager = file_manager();
-        if let (Some(windows), Some(file_manager)) = (&windows, &file_manager)
-            && windows.toggle(|window| owns(file_manager, window))
-        {
-            return;
-        }
-        let home = gio::File::for_path(glib::home_dir());
-        if let Err(err) = gio::AppInfo::launch_default_for_uri(&home.uri(), Some(&launch_context()))
-        {
-            eprintln!("kestrel-taskbar: cannot open the file manager: {err}");
-        }
-    });
+        ),
+    );
+    // Followed for as long as the button lives.
+    let subscription = RefCell::new(Some(subscription));
+    button.connect_destroy(move |_| drop(subscription.take()));
+
+    let launcher = gio::DBusActionGroup::get(&bus, Some(LAUNCHER), LAUNCHER_PATH);
+    button.connect_clicked(move |_| launcher.activate_action(START_MENU, None));
     button
 }

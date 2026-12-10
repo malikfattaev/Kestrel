@@ -1,25 +1,21 @@
-//! Kestrel launcher: a search bar in the middle of the screen, like Spotlight. Typing part
-//! of an app's name lists it; Enter or a click opens it, right-click pins it to the taskbar.
-//! Escape or a click elsewhere hides the bar.
-//!
-//! The session starts it hidden (`--background`); running `kestrel-launcher` shows or
-//! hides it.
+//! The search bar in the middle of the screen, like Spotlight. Typing part of an app's
+//! name lists it; Enter or a click opens it, right-click pins it to the taskbar. Escape or
+//! a click elsewhere hides the bar.
 
-mod search;
-
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use gio_unix::DesktopAppInfo;
 use gtk::prelude::*;
 use gtk::{
     Align, Application, ApplicationWindow, Box as GBox, Entry, EventControllerKey, GestureClick,
-    Image, Label, ListBox, Orientation, PopoverMenu, PropagationPhase, Separator, gdk, gio, glib,
+    Label, ListBox, Orientation, PopoverMenu, PropagationPhase, Separator, gdk, gio, glib,
     graphene, pango,
 };
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
-const APP_ID: &str = "org.kestrel.Launcher";
+use crate::apps;
+
 const MAX_RESULTS: usize = 7;
 const ICON_SIZE: i32 = 32;
 /// Space above the bar, as a share of the screen's height.
@@ -28,38 +24,7 @@ const TOP_SHARE: f64 = 0.22;
 const TASKBAR_SCHEMA: &str = "org.kestrel.taskbar";
 const PINNED_KEY: &str = "pinned-apps";
 
-fn main() -> glib::ExitCode {
-    let app = Application::builder().application_id(APP_ID).build();
-    app.add_main_option(
-        "background",
-        glib::Char::from(0),
-        glib::OptionFlags::NONE,
-        glib::OptionArg::None,
-        "Start hidden, ready to show",
-        None,
-    );
-    let background = Rc::new(Cell::new(false));
-    app.connect_handle_local_options(glib::clone!(
-        #[strong]
-        background,
-        move |_, options| {
-            background.set(options.contains("background"));
-            std::ops::ControlFlow::Continue(())
-        }
-    ));
-
-    let launcher: Rc<OnceCell<Rc<Launcher>>> = Rc::default();
-    app.connect_activate(move |app| {
-        let launcher = launcher.get_or_init(|| Launcher::new(app));
-        // Started by the session: stay hidden until asked.
-        if !background.replace(false) {
-            launcher.toggle();
-        }
-    });
-    app.run()
-}
-
-struct Launcher {
+pub struct SearchBar {
     window: ApplicationWindow,
     panel: GBox,
     entry: Entry,
@@ -73,10 +38,8 @@ struct Launcher {
     shown: RefCell<Vec<DesktopAppInfo>>,
 }
 
-impl Launcher {
-    fn new(app: &Application) -> Rc<Self> {
-        kestrel_style::load();
-
+impl SearchBar {
+    pub fn new(app: &Application) -> Rc<Self> {
         let entry = Entry::builder()
             .placeholder_text("Search apps")
             .primary_icon_name("system-search-symbolic")
@@ -118,7 +81,7 @@ impl Launcher {
         menu.set_parent(&results);
         menu.set_has_arrow(false);
 
-        let launcher = Rc::new(Self {
+        let bar = Rc::new(Self {
             window,
             panel,
             entry,
@@ -129,49 +92,49 @@ impl Launcher {
             apps: RefCell::default(),
             shown: RefCell::default(),
         });
-        launcher.connect_signals(&backdrop);
-        launcher
+        bar.connect_signals(&backdrop);
+        bar
     }
 
     fn connect_signals(self: &Rc<Self>, backdrop: &GBox) {
         self.entry.connect_changed(glib::clone!(
-            #[weak(rename_to = launcher)]
+            #[weak(rename_to = bar)]
             self,
-            move |_| launcher.update_results()
+            move |_| bar.update_results()
         ));
         self.entry.connect_activate(glib::clone!(
-            #[weak(rename_to = launcher)]
+            #[weak(rename_to = bar)]
             self,
             move |_| {
-                if let Some(row) = launcher.results.selected_row() {
-                    launcher.open(row.index());
+                if let Some(row) = bar.results.selected_row() {
+                    bar.open(row.index());
                 }
             }
         ));
         self.results.connect_row_activated(glib::clone!(
-            #[weak(rename_to = launcher)]
+            #[weak(rename_to = bar)]
             self,
-            move |_, row| launcher.open(row.index())
+            move |_, row| bar.open(row.index())
         ));
 
         let keys = EventControllerKey::new();
         keys.set_propagation_phase(PropagationPhase::Capture);
         keys.connect_key_pressed(glib::clone!(
-            #[weak(rename_to = launcher)]
+            #[weak(rename_to = bar)]
             self,
             #[upgrade_or]
             glib::Propagation::Proceed,
             move |_, key, _, _| match key {
                 gdk::Key::Escape => {
-                    launcher.hide();
+                    bar.hide();
                     glib::Propagation::Stop
                 }
                 gdk::Key::Down => {
-                    launcher.move_selection(1);
+                    bar.move_selection(1);
                     glib::Propagation::Stop
                 }
                 gdk::Key::Up => {
-                    launcher.move_selection(-1);
+                    bar.move_selection(-1);
                     glib::Propagation::Stop
                 }
                 _ => glib::Propagation::Proceed,
@@ -181,18 +144,18 @@ impl Launcher {
 
         let outside = GestureClick::new();
         outside.connect_pressed(glib::clone!(
-            #[weak(rename_to = launcher)]
+            #[weak(rename_to = bar)]
             self,
             #[weak]
             backdrop,
             move |_, _, x, y| {
                 let point = graphene::Point::new(x as f32, y as f32);
-                let inside = launcher
+                let inside = bar
                     .panel
                     .compute_bounds(&backdrop)
                     .is_some_and(|bounds| bounds.contains_point(&point));
-                if !inside && !launcher.menu.is_visible() {
-                    launcher.hide();
+                if !inside && !bar.menu.is_visible() {
+                    bar.hide();
                 }
             }
         ));
@@ -202,20 +165,20 @@ impl Launcher {
             .button(gdk::BUTTON_SECONDARY)
             .build();
         secondary.connect_pressed(glib::clone!(
-            #[weak(rename_to = launcher)]
+            #[weak(rename_to = bar)]
             self,
-            move |_, _, x, y| launcher.show_menu(x, y)
+            move |_, _, x, y| bar.show_menu(x, y)
         ));
         self.results.add_controller(secondary);
 
         let actions = gio::SimpleActionGroup::new();
         let toggle_pin = gio::SimpleAction::new("toggle-pin", Some(glib::VariantTy::STRING));
         toggle_pin.connect_activate(glib::clone!(
-            #[weak(rename_to = launcher)]
+            #[weak(rename_to = bar)]
             self,
             move |_, id| {
                 if let Some(id) = id.and_then(|id| id.str()) {
-                    launcher.toggle_pin(id);
+                    bar.toggle_pin(id);
                 }
             }
         ));
@@ -223,22 +186,12 @@ impl Launcher {
         self.window.insert_action_group("launcher", Some(&actions));
     }
 
-    fn toggle(&self) {
-        if self.window.is_visible() {
-            self.hide();
-        } else {
-            self.show();
-        }
+    pub fn is_visible(&self) -> bool {
+        self.window.is_visible()
     }
 
-    fn show(&self) {
-        self.apps.replace(
-            gio::AppInfo::all()
-                .into_iter()
-                .filter(|app| app.should_show())
-                .filter_map(|app| app.downcast::<DesktopAppInfo>().ok())
-                .collect(),
-        );
+    pub fn show(&self) {
+        self.apps.replace(apps::all());
         self.entry.set_text("");
         self.update_results();
         let monitor = WidgetExt::display(&self.window)
@@ -254,7 +207,7 @@ impl Launcher {
         self.entry.grab_focus();
     }
 
-    fn hide(&self) {
+    pub fn hide(&self) {
         self.menu.popdown();
         self.window.set_visible(false);
     }
@@ -264,23 +217,8 @@ impl Launcher {
         while let Some(row) = self.results.row_at_index(0) {
             self.results.remove(&row);
         }
-        let query = self.entry.text();
-        let mut matches: Vec<(u8, String, DesktopAppInfo)> = self
-            .apps
-            .borrow()
-            .iter()
-            .filter_map(|app| {
-                let name = app.display_name().to_string();
-                let rank = search::rank(&query, &name, &other_words(app))?;
-                Some((rank, name.to_lowercase(), app.clone()))
-            })
-            .collect();
-        matches.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
-        let shown: Vec<DesktopAppInfo> = matches
-            .into_iter()
-            .take(MAX_RESULTS)
-            .map(|(_, _, app)| app)
-            .collect();
+        let mut shown = apps::matching(&self.apps.borrow(), &self.entry.text());
+        shown.truncate(MAX_RESULTS);
 
         for app in &shown {
             self.results.append(&result_row(app));
@@ -310,10 +248,7 @@ impl Launcher {
         else {
             return;
         };
-        let context = WidgetExt::display(&self.window).app_launch_context();
-        if let Err(err) = app.launch(&[], Some(&context)) {
-            eprintln!("kestrel-launcher: cannot open {}: {err}", app_id(&app));
-        }
+        apps::open(&app, &self.window);
         self.hide();
     }
 
@@ -326,7 +261,7 @@ impl Launcher {
             return;
         };
         self.results.select_row(Some(&row));
-        let id = app_id(&app);
+        let id = apps::id(&app);
         let pinned = pins.strv(PINNED_KEY).iter().any(|pin| pin == id.as_str());
         let label = if pinned {
             "Unpin from Taskbar"
@@ -366,11 +301,7 @@ impl Launcher {
 }
 
 fn result_row(app: &DesktopAppInfo) -> GBox {
-    let icon = app.icon().map_or_else(
-        || Image::from_icon_name("application-x-executable"),
-        |icon| Image::from_gicon(&icon),
-    );
-    icon.set_pixel_size(ICON_SIZE);
+    let icon = kestrel_style::app_icon(app, ICON_SIZE);
 
     let name = Label::builder()
         .label(app.display_name())
@@ -398,21 +329,6 @@ fn result_row(app: &DesktopAppInfo) -> GBox {
     row.append(&icon);
     row.append(&text);
     row
-}
-
-/// Words that also find the app: what kind of app it is, its keywords, its command.
-fn other_words(app: &DesktopAppInfo) -> Vec<String> {
-    let mut words: Vec<String> = app.keywords().iter().map(ToString::to_string).collect();
-    words.extend(app.generic_name().map(Into::into));
-    words.extend(
-        app.executable()
-            .map(|path| path.to_string_lossy().into_owned()),
-    );
-    words
-}
-
-fn app_id(app: &DesktopAppInfo) -> String {
-    app.id().map(Into::into).unwrap_or_default()
 }
 
 fn taskbar_settings() -> Option<gio::Settings> {
