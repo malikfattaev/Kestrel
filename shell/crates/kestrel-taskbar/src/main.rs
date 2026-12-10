@@ -12,7 +12,7 @@ mod windows;
 use gtk::prelude::*;
 use gtk::{
     Application, ApplicationWindow, ArrowType, Box as GBox, CenterBox, MenuButton, Orientation,
-    glib,
+    Popover, Widget, gdk, glib,
 };
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
 
@@ -78,6 +78,26 @@ pub(crate) fn icon_button(icon: &str) -> MenuButton {
         .build();
     button.add_css_class("tray-button");
     button
+}
+
+/// Opens the popover from the top of the taskbar rather than from its button, so every
+/// popover keeps the same gap to the bar whatever the button's size.
+pub(crate) fn open_above_bar(popover: &impl IsA<Popover>) {
+    popover.upcast_ref::<Popover>().connect_show(|popover| {
+        let Some(button) = popover.parent() else {
+            return;
+        };
+        let bar = std::iter::successors(button.parent(), Widget::parent)
+            .find(|widget| widget.has_css_class("taskbar"));
+        if let Some(bar) = bar.and_then(|bar| bar.compute_bounds(&button)) {
+            popover.set_pointing_to(Some(&gdk::Rectangle::new(
+                0,
+                bar.y() as i32,
+                button.width(),
+                bar.height() as i32,
+            )));
+        }
+    });
 }
 
 /// Runs a command and returns its stdout, or None if it failed.

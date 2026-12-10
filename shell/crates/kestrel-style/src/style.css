@@ -144,6 +144,12 @@ menubutton.tray-button > button:checked {
   background: rgba(255, 255, 255, 0.14);
 }
 
+/* Popovers float above the bar as far as the bar floats above the screen edge, and keep
+   that distance from the screen's sides. */
+.taskbar popover {
+  margin: 8px;
+}
+
 menubutton.tray-button image {
   -gtk-icon-size: 16px;
 }

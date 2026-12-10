@@ -47,6 +47,7 @@ pub fn widget() -> gtk::MenuButton {
     content.append(&title);
     content.append(&detail);
     let popover = Popover::builder().child(&content).has_arrow(false).build();
+    crate::open_above_bar(&popover);
     button.set_popover(Some(&popover));
 
     let update = {

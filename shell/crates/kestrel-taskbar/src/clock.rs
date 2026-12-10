@@ -17,6 +17,7 @@ pub fn widget() -> MenuButton {
 
     let calendar = Calendar::new();
     let popover = Popover::builder().child(&calendar).has_arrow(false).build();
+    crate::open_above_bar(&popover);
     // Opening the calendar shows today, wherever it was left.
     popover.connect_show(glib::clone!(
         #[weak]
