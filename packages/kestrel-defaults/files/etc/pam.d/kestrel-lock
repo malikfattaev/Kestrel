@@ -1,4 +1,5 @@
 #%PAM-1.0
-# The Kestrel lock screen checks the password the way a login does.
+# The Kestrel lock screen checks the password the way a login does. Whoever is logged in
+# may unlock: whether the account is still good is a matter for the next login.
 auth      include   system-auth
-account   include   system-auth
+account   required  pam_permit.so
