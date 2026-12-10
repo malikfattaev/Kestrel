@@ -13,7 +13,7 @@
     <titlebar><layout>close,iconify,max:</layout></titlebar>
   </theme>
   <!-- Every app window opens at the same default size, centered. 960x600 leaves room for
-       the panel and the dock even on a 1280x720 screen. Dialogs keep their own size. -->
+       the taskbar even on a 1280x720 screen. Dialogs keep their own size. -->
   <windowRules>
     <windowRule type="normal">
       <action name="ResizeTo" width="960" height="600" />
