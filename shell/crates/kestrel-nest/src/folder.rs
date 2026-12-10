@@ -182,6 +182,16 @@ impl FolderList {
 
     fn changed(self: &Rc<Self>, file: &gio::File, other: Option<&gio::File>, event: gio::FileMonitorEvent) {
         use gio::FileMonitorEvent as E;
+        // The folder reports changes to itself too, such as a new subfolder raising its
+        // link count: it is not one of its own items.
+        let Some(folder) = self.file() else {
+            return;
+        };
+        let inside = |file: &gio::File| file.parent().is_some_and(|parent| parent.equal(&folder));
+        if !inside(file) {
+            return;
+        }
+        let other = other.filter(|other| inside(other));
         match event {
             E::Created | E::MovedIn | E::AttributeChanged | E::ChangesDoneHint => self.reread(file),
             E::Deleted | E::MovedOut => self.remove(file),
