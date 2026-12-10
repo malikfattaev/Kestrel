@@ -1122,6 +1122,11 @@ impl Window {
                 self.extract(vec![file]);
                 continue;
             }
+            // Rather than a list of no apps, with a store that is not there.
+            if gio::AppInfo::all_for_type(&content_type).is_empty() {
+                dialogs::cannot_open(&self.window, &info.display_name(), &content_type);
+                continue;
+            }
             self.launch_file(&file, false);
         }
     }

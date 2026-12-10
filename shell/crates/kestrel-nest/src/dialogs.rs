@@ -1,5 +1,6 @@
 //! The questions Nest asks: what to do with a name already taken, whether to go ahead
-//! with something that cannot be undone, and what to name a file.
+//! with something that cannot be undone, and what to name a file; and why a file cannot
+//! be opened.
 
 use adw::prelude::*;
 use gtk::{gio, glib};
@@ -184,6 +185,37 @@ pub fn errors(parent: &impl IsA<gtk::Widget>, heading: &str, errors: &[String]) 
         body.push_str(&format!("\nand {} more", errors.len() - LISTED));
     }
     let dialog = adw::AlertDialog::new(Some(heading), Some(&body));
+    dialog.add_response("ok", "OK");
+    dialog.present(Some(parent));
+}
+
+/// App packages made for other Linux systems, by their content type, with the systems
+/// they are made for.
+const FOREIGN_PACKAGES: [(&str, &str); 2] = [
+    ("application/vnd.debian.binary-package", "Debian and Ubuntu"),
+    ("application/x-rpm", "Fedora and openSUSE"),
+];
+
+/// Says that no app here opens a file, and why when it is an app package for another
+/// system.
+pub fn cannot_open(parent: &impl IsA<gtk::Widget>, name: &str, content_type: &str) {
+    let package = FOREIGN_PACKAGES
+        .iter()
+        .find(|(package, _)| gio::content_type_is_a(content_type, package));
+    let (heading, body) = match package {
+        Some((_, systems)) => (
+            format!("Can't Install “{name}”"),
+            format!(
+                "This is an app package for {systems}. Kestrel is built on Arch Linux, \
+                 so it can't install it: get the app made for Arch Linux instead."
+            ),
+        ),
+        None => (
+            format!("Can't Open “{name}”"),
+            "No app on this computer opens this kind of file.".to_owned(),
+        ),
+    };
+    let dialog = adw::AlertDialog::new(Some(&heading), Some(&body));
     dialog.add_response("ok", "OK");
     dialog.present(Some(parent));
 }
