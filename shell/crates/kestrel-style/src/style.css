@@ -9,9 +9,14 @@
 
 window.kestrel-taskbar,
 window.kestrel-launcher,
-window.kestrel-desktop,
 window.kestrel-wallpaper {
   background: transparent;
+}
+
+/* Painted, if invisibly: GTK never shows a window with nothing to draw, so on an empty
+   desktop the clicks would go to the wallpaper and right-click had no menu. */
+window.kestrel-desktop {
+  background: rgba(0, 0, 0, 0.004);
 }
 
 /* ---------- Popovers and menus ---------- */
