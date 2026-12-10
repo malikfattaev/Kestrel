@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Sync Kestrel to the dev VM, build the shell, apply system defaults.
+# Usage: scripts/dev.sh [--restart]   (--restart reloads the desktop session)
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+VM="${KESTREL_VM:-kestrel}"
+
+rsync -az --delete --exclude target --exclude .git "$ROOT/" "$VM:kestrel/"
+
+ssh "$VM" 'set -e
+cd ~/kestrel/shell
+cargo build --release --quiet
+for b in kestrel-desktop kestrel-panel kestrel-dock; do sudo install -m755 target/release/$b /usr/local/bin/.$b.new && sudo mv -f /usr/local/bin/.$b.new /usr/local/bin/$b; done
+sudo cp -r ~/kestrel/packages/kestrel-defaults/files/. /
+# New users get these from /etc/skel; the existing dev user needs them refreshed.
+cp -rT /etc/skel/.config ~/.config
+sudo mkdir -p /usr/share/backgrounds/kestrel
+rsvg-convert -w 3840 ~/kestrel/branding/wallpapers/kestrel-default.svg \
+  | sudo tee /usr/share/backgrounds/kestrel/default.png >/dev/null
+sudo glib-compile-schemas /usr/share/glib-2.0/schemas
+sudo systemctl daemon-reload
+sudo systemctl preset kestrel-host.service
+fc-cache -f >/dev/null'
+
+if [[ "${1:-}" == "--restart" ]]; then
+  ssh "$VM" 'pkill -x labwc || true'
+fi
+echo "kestrel: synced and built"
