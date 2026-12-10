@@ -502,7 +502,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "kestrel-dock"
+name = "kestrel-style"
+version = "0.1.0"
+dependencies = [
+ "gtk4",
+]
+
+[[package]]
+name = "kestrel-taskbar"
 version = "0.1.0"
 dependencies = [
  "glib-unix",
@@ -511,22 +518,6 @@ dependencies = [
  "kestrel-style",
  "wayland-client",
  "wayland-protocols-wlr",
-]
-
-[[package]]
-name = "kestrel-panel"
-version = "0.1.0"
-dependencies = [
- "gtk4",
- "gtk4-layer-shell",
- "kestrel-style",
-]
-
-[[package]]
-name = "kestrel-style"
-version = "0.1.0"
-dependencies = [
- "gtk4",
 ]
 
 [[package]]
