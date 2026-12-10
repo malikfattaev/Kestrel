@@ -192,6 +192,14 @@ impl Window {
             let space = gtk::Label::new(None);
             let pie = gtk::DrawingArea::builder()
                 .content_width(16)
+            // Tabs switch by the window's own keys, which work on the apps page too: the
+            // tabs' are only heard while one of them has the keyboard.
+            tab_view.remove_shortcuts(
+                adw::TabViewShortcuts::CONTROL_TAB
+                    | adw::TabViewShortcuts::CONTROL_SHIFT_TAB
+                    | adw::TabViewShortcuts::CONTROL_PAGE_UP
+                    | adw::TabViewShortcuts::CONTROL_PAGE_DOWN,
+            );
                 .content_height(16)
                 .build();
             let progress_list = gtk::Box::new(gtk::Orientation::Vertical, 12);
@@ -546,6 +554,16 @@ impl Window {
                 tab.view.search("");
             }
         }
+    /// Shows the tab after the one shown (`step` 1) or before it (-1), going round.
+    fn step_tab(&self, step: i32) {
+        let pages = self.tab_view.n_pages();
+        if let Some(selected) = self.tab_view.selected_page() {
+            let position = self.tab_view.page_position(&selected);
+            let next = (position + step).rem_euclid(pages);
+            self.tab_view.set_selected_page(&self.tab_view.nth_page(next));
+        }
+    }
+
         self.chrome();
     }
 
@@ -1640,6 +1658,8 @@ impl Window {
         action("open-new-tab", |w| {
             let folders: Vec<gio::File> = w
                 .view()
+        action("next-tab", |w| w.step_tab(1));
+        action("previous-tab", |w| w.step_tab(-1));
                 .selected()
                 .iter()
                 .filter(|info| files::is_folder(info))
