@@ -3,6 +3,7 @@
 //! dropped on them; right-click shows what can be done with them.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::os::unix::fs::MetadataExt;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
@@ -41,6 +42,10 @@ pub struct View {
     slow: Cell<bool>,
     /// Files to select once they show up, such as a new folder or pasted files.
     pending: RefCell<Vec<gio::File>>,
+    /// The files selected. A folder replaces an item when its file changes, which would
+    /// drop it from the selection; these get selected again.
+    kept: RefCell<HashSet<String>>,
+    keeping: Cell<bool>,
     /// Whether the next files found replace the selection, rather than join it.
     fresh_selection: Cell<bool>,
     /// Files being dragged out of this view: they cannot be dropped on themselves.
@@ -166,6 +171,8 @@ impl View {
                 grid_mode: Cell::new(settings.string("view") != "list"),
                 slow: Cell::new(false),
                 pending: RefCell::default(),
+                kept: RefCell::default(),
+                keeping: Cell::new(false),
                 fresh_selection: Cell::new(false),
                 dragged: RefCell::default(),
                 syncing_columns: Cell::new(false),
@@ -245,24 +252,40 @@ impl View {
             }
         });
         let weak = Rc::downgrade(self);
-        self.sorted.connect_items_changed(move |_, _, _, _| {
-            if let Some(view) = weak.upgrade() {
-                // Once the selection has taken in the change too.
-                let pending = Rc::downgrade(&view);
-                glib::idle_add_local_once(move || {
-                    if let Some(view) = pending.upgrade() {
-                        view.select_pending();
+        self.sorted
+            .connect_items_changed(move |_, _, removed, added| {
+                if let Some(view) = weak.upgrade() {
+                    // Once the selection has taken in the change too.
+                    let pending = Rc::downgrade(&view);
+                    let updated = removed > 0 && added > 0;
+                    glib::idle_add_local_once(move || {
+                        if let Some(view) = pending.upgrade() {
+                            if updated {
+                                view.keep_selection();
+                            }
+                            view.select_pending();
+                        }
+                    });
+                    view.update_page();
+                    if let Some(window) = view.window.upgrade() {
+                        window.update_status();
                     }
-                });
-                view.update_page();
-                if let Some(window) = view.window.upgrade() {
-                    window.update_status();
                 }
-            }
-        });
+            });
         let weak = Rc::downgrade(self);
         self.selection.connect_selection_changed(move |_, _, _| {
-            if let Some(window) = weak.upgrade().and_then(|view| view.window.upgrade()) {
+            let Some(view) = weak.upgrade() else {
+                return;
+            };
+            if !view.keeping.get() {
+                let selected = view
+                    .selected_files()
+                    .iter()
+                    .map(|file| file.uri().into())
+                    .collect();
+                view.kept.replace(selected);
+            }
+            if let Some(window) = view.window.upgrade() {
                 window.selection_changed();
             }
         });
@@ -466,6 +489,24 @@ impl View {
         self.pending.replace(files);
         self.fresh_selection.set(true);
         self.select_pending();
+    }
+
+    /// Selects again the selected files the folder replaced with fresh items.
+    fn keep_selection(&self) {
+        let kept = self.kept.borrow().clone();
+        if kept.is_empty() {
+            return;
+        }
+        self.keeping.set(true);
+        for position in 0..self.sorted.n_items() {
+            if !self.selection.is_selected(position)
+                && let Some(file) = self.info_at(position).as_ref().and_then(files::file)
+                && kept.contains(file.uri().as_str())
+            {
+                self.selection.select_item(position, false);
+            }
+        }
+        self.keeping.set(false);
     }
 
     fn select_pending(&self) {
