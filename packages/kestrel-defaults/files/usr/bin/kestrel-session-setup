@@ -19,6 +19,8 @@ setsid kestrel-display --watch &
 watcher=$!
 trap 'kill -- "-$watcher" 2>/dev/null' EXIT
 
+# New app windows: one default size, centered.
+kestrel-placement &
 kestrel-desktop &
 desktop=$!
 kestrel-taskbar &
