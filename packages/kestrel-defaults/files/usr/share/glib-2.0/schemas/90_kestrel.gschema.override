@@ -1,0 +1,19 @@
+# Kestrel desktop defaults (GTK on Wayland reads these, not settings.ini)
+[org.gnome.desktop.interface]
+font-name='Ubuntu 11'
+document-font-name='Ubuntu 11'
+monospace-font-name='Ubuntu Mono 12'
+icon-theme='Papirus-Dark'
+cursor-theme='Adwaita'
+cursor-size=24
+color-scheme='prefer-dark'
+accent-color='blue'
+font-antialiasing='grayscale'
+font-hinting='slight'
+
+[org.gnome.desktop.background]
+picture-uri='file:///usr/share/backgrounds/kestrel/default.png'
+picture-uri-dark='file:///usr/share/backgrounds/kestrel/default.png'
+
+[org.gnome.desktop.wm.preferences]
+button-layout='close,minimize,maximize:'
