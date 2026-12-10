@@ -3,6 +3,17 @@
 
 kestrel-display
 
+# First login: Finder-style favorites in the Files sidebar, starting with the Desktop.
+bookmarks="${XDG_CONFIG_HOME:-$HOME/.config}/gtk-3.0/bookmarks"
+if [ ! -e "$bookmarks" ]; then
+  mkdir -p "$(dirname "$bookmarks")"
+  for dir in DESKTOP DOCUMENTS DOWNLOAD PICTURES MUSIC VIDEOS; do
+    path=$(xdg-user-dir "$dir")
+    # gio prints the escaped URI, so localized names with spaces work too.
+    [ "$path" != "$HOME" ] && gio info "$path" 2>/dev/null | sed -n 's/^uri: //p'
+  done >"$bookmarks"
+fi
+
 # In its own process group, so the whole watcher pipeline stops with the session.
 setsid kestrel-display --watch &
 watcher=$!
