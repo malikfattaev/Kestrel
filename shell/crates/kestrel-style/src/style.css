@@ -151,12 +151,25 @@ button.dock-item {
   border: none;
   border-radius: 14px;
   box-shadow: none;
-  padding: 5px;
+  padding: 5px 5px 2px;
   transition: background 150ms ease;
 }
 
 button.dock-item:hover {
   background: rgba(255, 255, 255, 0.08);
+}
+
+/* Running apps get a dot under their icon, like macOS. */
+.dock-indicator {
+  background: transparent;
+  border-radius: 999px;
+  min-height: 4px;
+  min-width: 4px;
+  transition: background 150ms ease;
+}
+
+button.dock-item.running .dock-indicator {
+  background: @kestrel_text;
 }
 
 /* ---------- Desktop icons ---------- */

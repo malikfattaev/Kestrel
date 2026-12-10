@@ -7,7 +7,7 @@ use std::process::Command;
 use std::rc::Rc;
 
 use gtk::prelude::*;
-use gtk::{Application, ApplicationWindow, Box as GBox, Button, Image, Orientation, glib};
+use gtk::{Align, Application, ApplicationWindow, Box as GBox, Button, Image, Orientation, glib};
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
 
 use windows::Windows;
@@ -60,6 +60,7 @@ fn build(app: &Application) {
         eprintln!("kestrel-dock: no window list from the compositor, icons only launch apps");
     }
 
+    let mut items = Vec::new();
     for (id, overrides) in PINNED {
         let Some(mut entry) = DesktopEntry::load(id) else {
             continue;
@@ -68,7 +69,15 @@ fn build(app: &Application) {
             entry.name = (*name).into();
             entry.icon = (*icon).into();
         }
-        dock.append(&dock_item(entry, windows.clone()));
+        let entry = Rc::new(entry);
+        let button = dock_item(Rc::clone(&entry), windows.clone());
+        dock.append(&button);
+        items.push((button, entry));
+    }
+
+    if let Some(windows) = &windows {
+        mark_running(windows, &items);
+        windows.connect_changed(move |windows| mark_running(windows, &items));
     }
 
     window.set_child(Some(&dock));
@@ -76,12 +85,21 @@ fn build(app: &Application) {
 }
 
 /// A dock icon: brings the app's open window to the front, or launches the app.
-fn dock_item(entry: DesktopEntry, windows: Option<Rc<Windows>>) -> Button {
+/// A dot under the icon shows while the app is running.
+fn dock_item(entry: Rc<DesktopEntry>, windows: Option<Rc<Windows>>) -> Button {
     let icon = Image::from_icon_name(&entry.icon);
     icon.set_pixel_size(ICON_SIZE);
 
+    let indicator = GBox::new(Orientation::Horizontal, 0);
+    indicator.add_css_class("dock-indicator");
+    indicator.set_halign(Align::Center);
+
+    let content = GBox::new(Orientation::Vertical, 3);
+    content.append(&icon);
+    content.append(&indicator);
+
     let button = Button::builder()
-        .child(&icon)
+        .child(&content)
         .tooltip_text(&entry.name)
         .build();
     button.add_css_class("dock-item");
@@ -97,6 +115,16 @@ fn dock_item(entry: DesktopEntry, windows: Option<Rc<Windows>>) -> Button {
         }
     });
     button
+}
+
+fn mark_running(windows: &Windows, items: &[(Button, Rc<DesktopEntry>)]) {
+    for (button, entry) in items {
+        if windows.is_open(|app_id| entry.owns(app_id)) {
+            button.add_css_class("running");
+        } else {
+            button.remove_css_class("running");
+        }
+    }
 }
 
 /// The bits of a .desktop file the dock needs.

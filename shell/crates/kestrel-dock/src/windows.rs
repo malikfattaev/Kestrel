@@ -1,5 +1,6 @@
-//! Open windows, tracked through the wlr foreign toplevel protocol, so the dock can bring
-//! an app's window back (also from minimized) instead of launching the app again.
+//! Open windows, tracked through the wlr foreign toplevel protocol, so the dock can mark
+//! running apps and bring an app's window back (also from minimized) instead of launching
+//! the app again.
 
 use std::cell::RefCell;
 use std::os::fd::{AsFd, AsRawFd};
@@ -16,16 +17,21 @@ use wayland_protocols_wlr::foreign_toplevel::v1::client::{
 const MANAGER_VERSION: u32 = 3;
 const SEAT_VERSION: u32 = 1;
 
+type Listener = Box<dyn Fn(&Windows)>;
+
 pub struct Windows {
     connection: Connection,
     queue: RefCell<EventQueue<State>>,
     state: RefCell<State>,
+    listeners: RefCell<Vec<Listener>>,
 }
 
 #[derive(Default)]
 struct State {
     seat: Option<WlSeat>,
     windows: Vec<Window>,
+    /// Set when a window opened, closed or got its app id since the last dispatch.
+    changed: bool,
 }
 
 struct Window {
@@ -50,6 +56,7 @@ impl Windows {
             connection,
             queue: RefCell::new(queue),
             state: RefCell::new(state),
+            listeners: RefCell::default(),
         });
 
         let fd = windows.connection.as_fd().as_raw_fd();
@@ -59,6 +66,20 @@ impl Windows {
             None => ControlFlow::Break,
         });
         Some(windows)
+    }
+
+    /// Calls `listener` whenever windows open or close.
+    pub fn connect_changed(&self, listener: impl Fn(&Windows) + 'static) {
+        self.listeners.borrow_mut().push(Box::new(listener));
+    }
+
+    /// Whether the app has an open window.
+    pub fn is_open(&self, matches: impl Fn(&str) -> bool) -> bool {
+        self.state
+            .borrow()
+            .windows
+            .iter()
+            .any(|w| matches(&w.app_id))
     }
 
     /// Focuses the most recently opened window of an app, restoring it if minimized.
@@ -91,6 +112,13 @@ impl Windows {
             return ControlFlow::Break;
         }
         let _ = self.connection.flush();
+        drop(queue);
+
+        if std::mem::take(&mut self.state.borrow_mut().changed) {
+            for listener in self.listeners.borrow().iter() {
+                listener(self);
+            }
+        }
         ControlFlow::Continue
     }
 }
@@ -172,10 +200,12 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for State {
             zwlr_foreign_toplevel_handle_v1::Event::AppId { app_id } => {
                 if let Some(window) = state.windows.iter_mut().find(|w| &w.handle == handle) {
                     window.app_id = app_id;
+                    state.changed = true;
                 }
             }
             zwlr_foreign_toplevel_handle_v1::Event::Closed => {
                 state.windows.retain(|w| &w.handle != handle);
+                state.changed = true;
                 handle.destroy();
             }
             _ => {}
