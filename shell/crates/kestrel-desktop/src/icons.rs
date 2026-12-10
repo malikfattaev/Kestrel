@@ -496,6 +496,12 @@ impl Desktop {
             self,
             move |_, dx, dy| desktop.drag_end(dx, dy)
         ));
+        // Another window can take the pointer mid-drag: nothing is left half done.
+        drag.connect_cancel(glib::clone!(
+            #[weak(rename_to = desktop)]
+            self,
+            move |_, _| desktop.drag_cancel()
+        ));
         self.root.add_controller(drag);
     }
 
@@ -621,6 +627,17 @@ impl Desktop {
             Some(Pointer::Icons { pressed, .. }) => self.select_only(Some(pressed)),
             Some(Pointer::Band { .. }) => self.band.set_visible(false),
             None => {}
+        }
+    }
+
+    /// Puts moved icons back where they were and takes the selection rectangle away.
+    fn drag_cancel(&self) {
+        match self.pointer.take() {
+            Some(Pointer::Icons {
+                icons, moved: true, ..
+            }) => self.drop_icons(&icons, 0.0, 0.0),
+            Some(Pointer::Band { .. }) => self.band.set_visible(false),
+            _ => {}
         }
     }
 
