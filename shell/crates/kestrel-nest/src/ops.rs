@@ -494,8 +494,6 @@ impl Worker {
                     return Some(target);
                 }
                 Choice::Replace | Choice::Merge => {
-                    self.lossy = true;
-                    if is_dir(&target) || is_dir(source) {
                     // Clearing the place would delete what is to go there.
                     if source.has_prefix(&target) {
                         self.errors.push(format!(
@@ -503,6 +501,8 @@ impl Worker {
                         ));
                         return None;
                     }
+                    self.lossy = true;
+                    if is_dir(&target) || is_dir(source) {
                         if !self.delete_tree(&target) {
                             return None;
                         }
@@ -900,6 +900,15 @@ impl Worker {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|err| err.to_string())?;
+        // Read as it comes: a command with much to say would wait on a full pipe forever.
+        let stderr = child.stderr.take();
+        let said = std::thread::spawn(move || {
+            let mut said = String::new();
+            if let Some(mut stderr) = stderr {
+                let _ = stderr.read_to_string(&mut said);
+            }
+            said
+        });
         loop {
             if self.cancelled() {
                 let _ = child.kill();
@@ -909,12 +918,8 @@ impl Worker {
             match child.try_wait() {
                 Ok(Some(status)) if status.success() => return Ok(()),
                 Ok(Some(_)) => {
-                    let mut message = String::new();
-                    if let Some(mut stderr) = child.stderr.take() {
-                        use std::io::Read;
-                        let _ = stderr.read_to_string(&mut message);
-                    }
-                    let message = message
+                    let said = said.join().unwrap_or_default();
+                    let message = said
                         .lines()
                         .find(|line| !line.trim().is_empty())
                         .unwrap_or("it may be damaged")
