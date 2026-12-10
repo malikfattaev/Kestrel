@@ -175,19 +175,84 @@ menubutton.tray-button image {
   font-size: 11px;
 }
 
+/* The calendar: a month title with arrows, then round days, like macOS. */
+.calendar-popover > contents {
+  padding: 14px 12px 10px;
+}
+
+.calendar-header {
+  padding: 0 2px 0 8px;
+}
+
+.calendar-title {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+button.calendar-step {
+  background: none;
+  border: none;
+  border-radius: 999px;
+  box-shadow: none;
+  color: @kestrel_text_dim;
+  min-height: 28px;
+  min-width: 28px;
+  padding: 0;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+button.calendar-step:hover {
+  background: rgba(255, 255, 255, 0.10);
+  color: @kestrel_text;
+}
+
 popover calendar {
   background: none;
   border: none;
   color: @kestrel_text;
 }
 
-popover calendar > grid > label.day-number {
-  border-radius: 999px;
+popover calendar > grid {
+  border: none;
 }
 
+popover calendar > grid > label.day-name {
+  color: @kestrel_text_dim;
+  font-size: 11px;
+  font-weight: 700;
+  min-width: 36px;
+  padding: 4px 0 6px;
+}
+
+popover calendar > grid > label.day-number {
+  font-size: 13px;
+  margin: 1px;
+  min-height: 36px;
+  min-width: 36px;
+  padding: 0;
+  transition: background 120ms ease;
+}
+
+/* The calendar sets its own column widths; a gradient keeps the marks round in any cell. */
+popover calendar > grid > label.day-number:hover {
+  background: radial-gradient(circle closest-side, rgba(255, 255, 255, 0.08) 96%, transparent 100%);
+}
+
+popover calendar > grid > label.day-number.other-month {
+  color: alpha(@kestrel_text_dim, 0.45);
+}
+
+/* Only today is marked, as on macOS: the calendar carries its selected day over to other
+   months, which would mark a day that is not today. */
 popover calendar > grid > label.day-number:selected {
-  background: @kestrel_accent;
+  background: none;
+  color: inherit;
+}
+
+popover calendar > grid > label.day-number.today {
+  background: radial-gradient(circle closest-side, @kestrel_accent 96%, transparent 100%);
   color: @kestrel_on_accent;
+  font-weight: 700;
 }
 
 /* Running apps get a short bar under their icon. */
