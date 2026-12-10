@@ -1,0 +1,19 @@
+#!/bin/sh
+# Kestrel session bootstrap: displays first, then the shell. Exits together with the session.
+
+kestrel-display
+
+# In its own process group, so the whole watcher pipeline stops with the session.
+setsid kestrel-display --watch &
+watcher=$!
+trap 'kill -- "-$watcher" 2>/dev/null' EXIT
+
+kestrel-desktop &
+desktop=$!
+kestrel-panel &
+panel=$!
+kestrel-dock &
+dock=$!
+
+# The shell components exit when the compositor goes away.
+wait "$desktop" "$panel" "$dock"

@@ -1,0 +1,10 @@
+#!/bin/sh
+# Start a Kestrel desktop session.
+
+# A host that draws the pointer itself (the Kestrel Mac VM) asks for the guest cursor
+# to be hidden, otherwise two pointers show.
+if [ -e /run/kestrel/host-cursor ]; then
+  export XCURSOR_THEME=kestrel-hidden
+fi
+
+exec labwc

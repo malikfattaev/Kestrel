@@ -1,0 +1,4 @@
+# Kestrel session
+# Activates graphical-session.target, which user services such as the portals depend on.
+systemctl --user start labwc-session.target
+kestrel-session-setup &

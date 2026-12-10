@@ -1,0 +1,2 @@
+# Kestrel session
+systemctl --user stop labwc-session.target
