@@ -120,21 +120,18 @@ impl Apps {
             self.shown.replace(shown);
         }
 
+        let Some(windows) = &self.windows else {
+            return;
+        };
         for app in self.buttons.borrow().iter() {
-            let running = self
-                .windows
-                .as_ref()
-                .is_some_and(|windows| windows.is_open(|window| owns(&app.app, window)));
-            if running {
-                app.button.add_css_class("running");
-            } else {
-                app.button.remove_css_class("running");
-            }
+            let owns = |window: &str| owns(&app.app, window);
+            set_class(&app.button, "running", windows.is_open(owns));
+            set_class(&app.button, "active", windows.is_active(owns));
         }
     }
 
-    /// An app icon: brings the app's window to the front, or launches the app. A mark under
-    /// the icon shows while the app is running.
+    /// An app icon: switches to the app's window, minimizes it if already in front, or
+    /// launches the app. A mark under the icon shows while the app is running.
     fn button(self: &Rc<Self>, app: DesktopAppInfo, pinned: bool) -> AppButton {
         let id = app_id(&app);
         let icon = match ICON_OVERRIDES.iter().find(|(app, _)| *app == id) {
@@ -229,7 +226,7 @@ impl Apps {
         if self
             .windows
             .as_ref()
-            .is_some_and(|windows| windows.activate(|window| owns(app, window)))
+            .is_some_and(|windows| windows.toggle(|window| owns(app, window)))
         {
             return;
         }
@@ -255,6 +252,14 @@ impl Apps {
         if let Err(err) = self.settings.set_strv(PINNED_KEY, pinned.as_slice()) {
             eprintln!("kestrel-taskbar: cannot save pinned apps: {err}");
         }
+    }
+}
+
+fn set_class(button: &Button, class: &str, on: bool) {
+    if on {
+        button.add_css_class(class);
+    } else {
+        button.remove_css_class(class);
     }
 }
 

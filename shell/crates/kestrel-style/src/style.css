@@ -185,6 +185,16 @@ button.app-button.running .app-indicator {
   background: @kestrel_text_dim;
 }
 
+/* The app in front gets a lit tile and a longer, accent mark, as on Windows. */
+button.app-button.active {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+button.app-button.active .app-indicator {
+  background: @kestrel_accent;
+  min-width: 16px;
+}
+
 /* ---------- Desktop icons ---------- */
 
 .desktop-item {

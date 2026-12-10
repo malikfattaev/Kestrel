@@ -1,6 +1,5 @@
 //! Open windows, tracked through the wlr foreign toplevel protocol, so the taskbar can mark
-//! running apps and bring an app's window back (also from minimized) instead of launching
-//! the app again.
+//! running and focused apps, and switch to an app's window or minimize it as on Windows.
 
 use std::cell::RefCell;
 use std::os::fd::{AsFd, AsRawFd};
@@ -30,13 +29,18 @@ pub struct Windows {
 struct State {
     seat: Option<WlSeat>,
     windows: Vec<Window>,
-    /// Set when a window opened, closed or got its app id since the last dispatch.
+    /// Counts focus changes, to find the window an app was last used in.
+    focus_count: u64,
+    /// Set when a window opened, closed, got its app id or focus since the last dispatch.
     changed: bool,
 }
 
 struct Window {
     handle: ZwlrForeignToplevelHandleV1,
     app_id: String,
+    activated: bool,
+    /// `focus_count` when the window last got focus.
+    focused_at: u64,
 }
 
 impl Windows {
@@ -68,7 +72,7 @@ impl Windows {
         Some(windows)
     }
 
-    /// Calls `listener` whenever windows open or close.
+    /// Calls `listener` whenever windows open, close or change focus.
     pub fn connect_changed(&self, listener: impl Fn(&Windows) + 'static) {
         self.listeners.borrow_mut().push(Box::new(listener));
     }
@@ -93,17 +97,30 @@ impl Windows {
         ids
     }
 
-    /// Focuses the most recently opened window of an app, restoring it if minimized.
-    /// Returns false if the app has no open window.
-    pub fn activate(&self, matches: impl Fn(&str) -> bool) -> bool {
+    /// Whether the focused window belongs to the app.
+    pub fn is_active(&self, matches: impl Fn(&str) -> bool) -> bool {
+        self.state
+            .borrow()
+            .windows
+            .iter()
+            .any(|w| w.activated && matches(&w.app_id))
+    }
+
+    /// Minimizes the app's focused window; otherwise focuses the window the app was last
+    /// used in, restoring it if minimized. Returns false if the app has no open window.
+    pub fn toggle(&self, matches: impl Fn(&str) -> bool) -> bool {
         let state = self.state.borrow();
-        let (Some(seat), Some(window)) = (
-            &state.seat,
-            state.windows.iter().rev().find(|w| matches(&w.app_id)),
-        ) else {
+        let Some(seat) = &state.seat else {
             return false;
         };
-        window.handle.activate(seat);
+        let windows = state.windows.iter().filter(|w| matches(&w.app_id));
+        if let Some(active) = windows.clone().find(|w| w.activated) {
+            active.handle.set_minimized();
+        } else if let Some(last) = windows.max_by_key(|w| w.focused_at) {
+            last.handle.activate(seat);
+        } else {
+            return false;
+        }
         if let Err(err) = self.connection.flush() {
             eprintln!("kestrel-taskbar: wayland flush failed: {err}");
         }
@@ -189,6 +206,8 @@ impl Dispatch<ZwlrForeignToplevelManagerV1, ()> for State {
             state.windows.push(Window {
                 handle: toplevel,
                 app_id: String::new(),
+                activated: false,
+                focused_at: 0,
             });
         }
     }
@@ -211,6 +230,22 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for State {
             zwlr_foreign_toplevel_handle_v1::Event::AppId { app_id } => {
                 if let Some(window) = state.windows.iter_mut().find(|w| &w.handle == handle) {
                     window.app_id = app_id;
+                    state.changed = true;
+                }
+            }
+            zwlr_foreign_toplevel_handle_v1::Event::State { state: flags } => {
+                let activated = flags.as_chunks::<4>().0.iter().any(|flag| {
+                    u32::from_ne_bytes(*flag)
+                        == zwlr_foreign_toplevel_handle_v1::State::Activated as u32
+                });
+                if let Some(window) = state.windows.iter_mut().find(|w| &w.handle == handle)
+                    && window.activated != activated
+                {
+                    window.activated = activated;
+                    if activated {
+                        state.focus_count += 1;
+                        window.focused_at = state.focus_count;
+                    }
                     state.changed = true;
                 }
             }
