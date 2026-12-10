@@ -84,6 +84,7 @@ pub fn show(parent: &impl IsA<gtk::Widget>, infos: &[gio::FileInfo]) {
     }
     let toasts = adw::ToastOverlay::new();
     if single
+        && !first.is_symlink()
         && let Some(file) = files::file(first).filter(|file| file.path().is_some())
     {
         let permissions = adw::PreferencesGroup::builder()
