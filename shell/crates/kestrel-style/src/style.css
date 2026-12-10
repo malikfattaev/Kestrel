@@ -62,6 +62,12 @@ popover.menu modelbutton:selected {
   color: @kestrel_on_accent;
 }
 
+/* The hidden scrollbar's slider would make short menus taller than their items. */
+popover.menu scrollbar slider {
+  min-height: 0;
+  min-width: 0;
+}
+
 popover separator {
   background: @kestrel_border;
   margin: 4px 6px;
