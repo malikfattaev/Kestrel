@@ -1,10 +1,11 @@
 //! Kestrel taskbar: a floating bar along the bottom of the screen with the start button,
-//! the apps, and system status.
+//! the apps, and system status. It shows the apps' notifications too.
 
 mod apps;
 mod clock;
 mod keyboard;
 mod network;
+mod notifications;
 mod sound;
 mod start;
 mod windows;
@@ -68,6 +69,8 @@ fn build(app: &Application) {
 
     window.set_child(Some(&bar));
     window.present();
+
+    notifications::serve(app);
 }
 
 /// A flat tray button showing a symbolic icon; its popover opens upwards.

@@ -532,3 +532,77 @@ entry.rename {
 entry.rename.error {
   border-color: #f38ba8;
 }
+
+/* ---------- Notifications ---------- */
+
+window.kestrel-notifications {
+  background: transparent;
+}
+
+/* The margins leave room for the shadow. */
+.notification {
+  background: @kestrel_surface;
+  border: 1px solid @kestrel_border;
+  border-radius: 14px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  color: @kestrel_text;
+  font-family: "Ubuntu";
+  margin: 4px 16px 14px;
+  padding: 12px;
+}
+
+.notification-icon {
+  border-radius: 9px;
+}
+
+.notification-summary {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.notification-body {
+  color: @kestrel_text_dim;
+  font-size: 12px;
+}
+
+.notification-actions {
+  margin-top: 8px;
+}
+
+button.notification-action,
+button.notification-close {
+  background: rgba(255, 255, 255, 0.10);
+  border: none;
+  box-shadow: none;
+  color: @kestrel_text;
+  transition: background 150ms ease, opacity 150ms ease;
+}
+
+button.notification-action {
+  border-radius: 999px;
+  font-size: 12px;
+  min-height: 24px;
+  padding: 0 12px;
+}
+
+button.notification-action:hover,
+button.notification-close:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+/* The close button shows while the pointer is on the banner. */
+button.notification-close {
+  border-radius: 999px;
+  min-height: 22px;
+  min-width: 22px;
+  opacity: 0;
+  padding: 0;
+}
+
+.notification:hover button.notification-close {
+  opacity: 1;
+}
+
+button.notification-close image {
+  -gtk-icon-size: 12px;
+}
