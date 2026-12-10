@@ -1,6 +1,8 @@
 //! Kestrel window placement: every new app window opens at the same default size, centered,
-//! even if the app asks for another size or to reopen maximized. Dialogs, and other windows
-//! with a size limit, keep their own size; Wayfire centers them.
+//! even if the app asks for another size or to reopen maximized. Windows with a size limit
+//! keep their own size. A window whose spot is taken opens a step down and to the right, so
+//! it never hides the one below. Dialogs are left to Wayfire, which centers them on their
+//! parent.
 //!
 //! Wayfire holds a new window back until this helper has placed it (ipc-rules
 //! "view-pre-map"), so the window never shows at another size first.
@@ -15,6 +17,9 @@ use serde_json::{Value, json};
 /// a 1280x720 screen.
 const WIDTH: f64 = 960.0;
 const HEIGHT: f64 = 600.0;
+/// How far a window opens from one already at its spot: enough to show that window's
+/// title bar.
+const STEP: i64 = 32;
 
 fn main() -> ExitCode {
     match run() {
@@ -48,14 +53,15 @@ fn run() -> io::Result<()> {
     }
 }
 
-/// Gives an app window the default size in the middle of its screen's free area.
+/// Puts an app window in the middle of its screen's free area, or a step further for every
+/// window already there, at the default size unless its own size is limited.
 fn place(ipc: &mut Ipc, view: &Value) -> io::Result<()> {
+    if view["type"] != "toplevel" || view["parent"].as_i64() != Some(-1) {
+        return Ok(());
+    }
     let has_max_size = ["width", "height"]
         .iter()
         .any(|side| view["max-size"][side].as_f64().unwrap_or(0.0) > 0.0);
-    if view["type"] != "toplevel" || view["parent"].as_i64() != Some(-1) || has_max_size {
-        return Ok(());
-    }
     let output = ipc.call(
         "window-rules/output-info",
         json!({ "id": view["output-id"] }),
@@ -70,25 +76,67 @@ fn place(ipc: &mut Ipc, view: &Value) -> io::Result<()> {
     ) else {
         return Err(io::Error::other("the screen has no work area"));
     };
-    let min_width = view["min-size"]["width"].as_f64().unwrap_or(0.0);
-    let min_height = view["min-size"]["height"].as_f64().unwrap_or(0.0);
-    let width = WIDTH.max(min_width).min(area_width);
-    let height = HEIGHT.max(min_height).min(area_height);
+    let size = |side: &str, default: f64, room: f64| {
+        let own = view["geometry"][side].as_f64().unwrap_or(0.0);
+        let wanted = if has_max_size && own > 0.0 {
+            own
+        } else {
+            default.max(view["min-size"][side].as_f64().unwrap_or(0.0))
+        };
+        wanted.min(room).round() as i64
+    };
+    let width = size("width", WIDTH, area_width);
+    let height = size("height", HEIGHT, area_height);
+    let (left, top) = (area_x.round() as i64, area_y.round() as i64);
+    let (right, bottom) = (
+        (area_x + area_width).round() as i64,
+        (area_y + area_height).round() as i64,
+    );
+    let taken = corners(ipc, view)?;
+    let mut x = left + (right - left - width) / 2;
+    let mut y = top + (bottom - top - height) / 2;
+    for _ in 0..taken.len() {
+        if !taken.contains(&(x, y)) {
+            break;
+        }
+        x += STEP;
+        y += STEP;
+        // Past the screen's edge the steps start again from its corner.
+        if x + width > right || y + height > bottom {
+            (x, y) = (left, top);
+        }
+    }
     ipc.call(
         "window-rules/configure-view",
         json!({
             "id": view["id"],
             // Not maximized or snapped, even if the app reopens that way.
             "tiled-edges": 0,
-            "geometry": {
-                "x": (area_x + (area_width - width) / 2.0).round() as i64,
-                "y": (area_y + (area_height - height) / 2.0).round() as i64,
-                "width": width.round() as i64,
-                "height": height.round() as i64,
-            },
+            "geometry": { "x": x, "y": y, "width": width, "height": height },
         }),
     )?;
     Ok(())
+}
+
+/// The top left corners of the other app windows shown on the window's screen.
+fn corners(ipc: &mut Ipc, view: &Value) -> io::Result<Vec<(i64, i64)>> {
+    let views = ipc.call("window-rules/list-views", json!({}))?;
+    let corners = views.as_array().into_iter().flatten().filter(|other| {
+        other["type"] == "toplevel"
+            && other["mapped"] == true
+            && other["minimized"] == false
+            && other["output-id"] == view["output-id"]
+            && other["id"] != view["id"]
+    });
+    Ok(corners
+        .filter_map(|other| {
+            let geometry = &other["geometry"];
+            Some((
+                geometry["x"].as_f64()?.round() as i64,
+                geometry["y"].as_f64()?.round() as i64,
+            ))
+        })
+        .collect())
 }
 
 /// A connection to Wayfire's IPC socket: messages are a 32-bit little-endian length, then
