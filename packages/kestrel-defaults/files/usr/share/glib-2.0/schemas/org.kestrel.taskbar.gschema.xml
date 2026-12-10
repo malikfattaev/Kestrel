@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.kestrel.taskbar" path="/org/kestrel/taskbar/">
+    <key name="pinned-apps" type="as">
+      <default>['org.gnome.Nautilus.desktop', 'firefox.desktop', 'org.gnome.Console.desktop', 'org.gnome.TextEditor.desktop']</default>
+      <summary>Apps pinned to the taskbar</summary>
+      <description>Desktop file ids of the apps in the middle of the taskbar, in order.</description>
+    </key>
+  </schema>
+</schemalist>

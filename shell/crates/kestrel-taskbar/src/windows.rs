@@ -82,6 +82,17 @@ impl Windows {
             .any(|w| matches(&w.app_id))
     }
 
+    /// App ids of the open windows, each once, in the order the apps opened.
+    pub fn app_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = Vec::new();
+        for window in &self.state.borrow().windows {
+            if !window.app_id.is_empty() && !ids.contains(&window.app_id) {
+                ids.push(window.app_id.clone());
+            }
+        }
+        ids
+    }
+
     /// Focuses the most recently opened window of an app, restoring it if minimized.
     /// Returns false if the app has no open window.
     pub fn activate(&self, matches: impl Fn(&str) -> bool) -> bool {

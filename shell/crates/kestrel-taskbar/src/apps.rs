@@ -1,133 +1,286 @@
-//! Apps in the middle of the taskbar.
+//! Apps in the middle of the taskbar: the pinned ones, then any other app with an open
+//! window, as on Windows. Right-click lists the app's own actions, such as New Window, and
+//! pins or unpins it.
 
-use std::fs;
-use std::process::Command;
+use std::cell::RefCell;
 use std::rc::Rc;
 
+use gio_unix::DesktopAppInfo;
 use gtk::prelude::*;
-use gtk::{Align, Box as GBox, Button, Image, Orientation};
+use gtk::{
+    Align, Box as GBox, Button, GestureClick, Image, Orientation, PopoverMenu, PositionType, gdk,
+    gio, glib,
+};
 
 use crate::windows::Windows;
 
-/// Apps pinned to the taskbar: desktop entry id, plus optional (name, icon) overrides
-/// for apps whose own branding reads poorly at this size.
-const PINNED: &[(&str, Option<(&str, &str)>)] = &[
-    ("org.gnome.Nautilus", Some(("Files", "folder-blue"))),
-    ("firefox", None),
-    ("org.gnome.Console", None),
-    ("org.gnome.TextEditor", None),
-];
-
+const SCHEMA: &str = "org.kestrel.taskbar";
+const PINNED_KEY: &str = "pinned-apps";
 const ICON_SIZE: i32 = 30;
+/// Icons for apps whose own one reads poorly at this size.
+const ICON_OVERRIDES: &[(&str, &str)] = &[("org.gnome.Nautilus.desktop", "folder-blue")];
 
-/// The pinned apps, in the middle of the taskbar.
+struct Apps {
+    container: GBox,
+    settings: gio::Settings,
+    windows: Option<Rc<Windows>>,
+    buttons: RefCell<Vec<AppButton>>,
+    /// What the buttons show: (desktop file id, pinned), to rebuild only on change.
+    shown: RefCell<Vec<(String, bool)>>,
+}
+
+struct AppButton {
+    app: DesktopAppInfo,
+    button: Button,
+    menu: PopoverMenu,
+}
+
+/// The apps box. Its state lives as long as the taskbar: the settings and window list
+/// handlers keep it.
 pub fn widget(windows: Option<Rc<Windows>>) -> GBox {
     let container = GBox::new(Orientation::Horizontal, 4);
     container.add_css_class("apps");
 
-    let mut items = Vec::new();
-    for (id, overrides) in PINNED {
-        let Some(mut entry) = DesktopEntry::load(id) else {
-            continue;
-        };
-        if let Some((name, icon)) = overrides {
-            entry.name = (*name).into();
-            entry.icon = (*icon).into();
-        }
-        let entry = Rc::new(entry);
-        let button = app_button(Rc::clone(&entry), windows.clone());
-        container.append(&button);
-        items.push((button, entry));
-    }
+    let Some(settings) = settings() else {
+        eprintln!("kestrel-taskbar: schema {SCHEMA} is not installed, no apps to show");
+        return container;
+    };
+    let apps = Rc::new(Apps {
+        container: container.clone(),
+        settings,
+        windows,
+        buttons: RefCell::default(),
+        shown: RefCell::default(),
+    });
+    apps.update();
 
-    if let Some(windows) = &windows {
-        mark_running(windows, &items);
-        windows.connect_changed(move |windows| mark_running(windows, &items));
+    let handler = Rc::clone(&apps);
+    apps.settings
+        .connect_changed(Some(PINNED_KEY), move |_, _| {
+            // A menu item can change the pins; rebuild once its menu has closed.
+            let apps = Rc::clone(&handler);
+            glib::idle_add_local_once(move || apps.update());
+        });
+    if let Some(windows) = &apps.windows {
+        let apps = Rc::clone(&apps);
+        windows.connect_changed(move |_| apps.update());
     }
     container
 }
 
-/// An app icon: brings the app's open window to the front, or launches the app.
-/// A mark under the icon shows while the app is running.
-fn app_button(entry: Rc<DesktopEntry>, windows: Option<Rc<Windows>>) -> Button {
-    let icon = Image::from_icon_name(&entry.icon);
-    icon.set_pixel_size(ICON_SIZE);
-
-    let indicator = GBox::new(Orientation::Horizontal, 0);
-    indicator.add_css_class("app-indicator");
-    indicator.set_halign(Align::Center);
-
-    let content = GBox::new(Orientation::Vertical, 2);
-    content.append(&icon);
-    content.append(&indicator);
-
-    let button = Button::builder()
-        .child(&content)
-        .tooltip_text(&entry.name)
-        .build();
-    button.add_css_class("app-button");
-    button.connect_clicked(move |_| {
-        if windows
-            .as_ref()
-            .is_some_and(|w| w.activate(|app_id| entry.owns(app_id)))
-        {
-            return;
-        }
-        if let Err(err) = Command::new("gtk4-launch").arg(&entry.id).spawn() {
-            eprintln!("kestrel-taskbar: failed to launch {}: {err}", entry.id);
-        }
-    });
-    button
+fn settings() -> Option<gio::Settings> {
+    let source = gio::SettingsSchemaSource::default()?;
+    source.lookup(SCHEMA, true)?;
+    Some(gio::Settings::new(SCHEMA))
 }
 
-fn mark_running(windows: &Windows, items: &[(Button, Rc<DesktopEntry>)]) {
-    for (button, entry) in items {
-        if windows.is_open(|app_id| entry.owns(app_id)) {
-            button.add_css_class("running");
-        } else {
-            button.remove_css_class("running");
-        }
-    }
-}
-
-/// The bits of a .desktop file the taskbar needs.
-struct DesktopEntry {
-    id: String,
-    name: String,
-    icon: String,
-    wm_class: Option<String>,
-}
-
-impl DesktopEntry {
-    fn load(id: &str) -> Option<Self> {
-        let text = fs::read_to_string(format!("/usr/share/applications/{id}.desktop")).ok()?;
-        let mut name = None;
-        let mut icon = None;
-        let mut wm_class = None;
-        let mut in_main = false;
-        for line in text.lines() {
-            if line.starts_with('[') {
-                in_main = line == "[Desktop Entry]";
-            } else if in_main {
-                if let Some(v) = line.strip_prefix("Name=") {
-                    name.get_or_insert_with(|| v.to_owned());
-                } else if let Some(v) = line.strip_prefix("Icon=") {
-                    icon.get_or_insert_with(|| v.to_owned());
-                } else if let Some(v) = line.strip_prefix("StartupWMClass=") {
-                    wm_class.get_or_insert_with(|| v.to_owned());
+impl Apps {
+    /// The apps to show: pinned ones first, then unpinned apps with an open window.
+    fn list(&self) -> Vec<(DesktopAppInfo, bool)> {
+        let mut list: Vec<(DesktopAppInfo, bool)> = self
+            .settings
+            .strv(PINNED_KEY)
+            .iter()
+            .filter_map(|id| DesktopAppInfo::new(id))
+            .map(|app| (app, true))
+            .collect();
+        if let Some(windows) = &self.windows {
+            for app_id in windows.app_ids() {
+                if list.iter().any(|(app, _)| owns(app, &app_id)) {
+                    continue;
+                }
+                if let Some(app) = app_for_window(&app_id) {
+                    list.push((app, false));
                 }
             }
         }
-        Some(Self {
-            id: id.to_owned(),
-            name: name?,
-            icon: icon.unwrap_or_else(|| "application-x-executable".into()),
-            wm_class,
-        })
+        list
     }
 
-    /// Whether a window with this Wayland app id belongs to the app.
-    fn owns(&self, app_id: &str) -> bool {
-        app_id == self.id || self.wm_class.as_deref() == Some(app_id)
+    /// Rebuilds the buttons when the apps changed, and marks the running ones.
+    fn update(self: &Rc<Self>) {
+        let list = self.list();
+        let shown: Vec<(String, bool)> = list
+            .iter()
+            .map(|(app, pinned)| (app_id(app), *pinned))
+            .collect();
+        if *self.shown.borrow() != shown {
+            for old in self.buttons.take() {
+                old.menu.unparent();
+                self.container.remove(&old.button);
+            }
+            let buttons: Vec<AppButton> = list
+                .into_iter()
+                .map(|(app, pinned)| self.button(app, pinned))
+                .collect();
+            for app in &buttons {
+                self.container.append(&app.button);
+            }
+            self.buttons.replace(buttons);
+            self.shown.replace(shown);
+        }
+
+        for app in self.buttons.borrow().iter() {
+            let running = self
+                .windows
+                .as_ref()
+                .is_some_and(|windows| windows.is_open(|window| owns(&app.app, window)));
+            if running {
+                app.button.add_css_class("running");
+            } else {
+                app.button.remove_css_class("running");
+            }
+        }
     }
+
+    /// An app icon: brings the app's window to the front, or launches the app. A mark under
+    /// the icon shows while the app is running.
+    fn button(self: &Rc<Self>, app: DesktopAppInfo, pinned: bool) -> AppButton {
+        let id = app_id(&app);
+        let icon = match ICON_OVERRIDES.iter().find(|(app, _)| *app == id) {
+            Some((_, name)) => Image::from_icon_name(name),
+            None => app.icon().map_or_else(
+                || Image::from_icon_name("application-x-executable"),
+                |icon| Image::from_gicon(&icon),
+            ),
+        };
+        icon.set_pixel_size(ICON_SIZE);
+
+        let indicator = GBox::new(Orientation::Horizontal, 0);
+        indicator.add_css_class("app-indicator");
+        indicator.set_halign(Align::Center);
+
+        let content = GBox::new(Orientation::Vertical, 2);
+        content.append(&icon);
+        content.append(&indicator);
+
+        let button = Button::builder()
+            .child(&content)
+            .tooltip_text(app.display_name())
+            .build();
+        button.add_css_class("app-button");
+        button.connect_clicked(glib::clone!(
+            #[weak(rename_to = apps)]
+            self,
+            #[strong]
+            app,
+            move |_| apps.open(&app)
+        ));
+
+        let actions = gio::SimpleActionGroup::new();
+        let launch = gio::SimpleAction::new("launch", Some(glib::VariantTy::STRING));
+        launch.connect_activate(glib::clone!(
+            #[strong]
+            app,
+            move |_, action| {
+                if let Some(action) = action.and_then(|action| action.str()) {
+                    app.launch_action(action, Some(&launch_context()));
+                }
+            }
+        ));
+        actions.add_action(&launch);
+        let toggle = gio::SimpleAction::new("toggle-pin", None);
+        toggle.connect_activate(glib::clone!(
+            #[weak(rename_to = apps)]
+            self,
+            move |_, _| apps.toggle_pin(&id)
+        ));
+        actions.add_action(&toggle);
+        button.insert_action_group("app", Some(&actions));
+
+        // The app's own actions, such as New Window, then pinning.
+        let model = gio::Menu::new();
+        let app_actions = gio::Menu::new();
+        for action in app.list_actions() {
+            let item = gio::MenuItem::new(Some(&app.action_name(&action)), None);
+            item.set_action_and_target_value(Some("app.launch"), Some(&action.to_variant()));
+            app_actions.append_item(&item);
+        }
+        if app_actions.n_items() > 0 {
+            model.append_section(None, &app_actions);
+        }
+        let label = if pinned {
+            "Unpin from Taskbar"
+        } else {
+            "Pin to Taskbar"
+        };
+        let pinning = gio::Menu::new();
+        pinning.append(Some(label), Some("app.toggle-pin"));
+        model.append_section(None, &pinning);
+        let menu = PopoverMenu::from_model(Some(&model));
+        menu.set_parent(&button);
+        menu.set_has_arrow(false);
+        menu.set_position(PositionType::Top);
+
+        let secondary = GestureClick::builder()
+            .button(gdk::BUTTON_SECONDARY)
+            .build();
+        secondary.connect_pressed(glib::clone!(
+            #[weak]
+            menu,
+            move |_, _, _, _| menu.popup()
+        ));
+        button.add_controller(secondary);
+
+        AppButton { app, button, menu }
+    }
+
+    fn open(&self, app: &DesktopAppInfo) {
+        if self
+            .windows
+            .as_ref()
+            .is_some_and(|windows| windows.activate(|window| owns(app, window)))
+        {
+            return;
+        }
+        if let Err(err) = app.launch(&[], Some(&launch_context())) {
+            eprintln!("kestrel-taskbar: cannot launch {}: {err}", app_id(app));
+        }
+    }
+
+    fn toggle_pin(&self, id: &str) {
+        let mut pinned: Vec<String> = self
+            .settings
+            .strv(PINNED_KEY)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        match pinned.iter().position(|pin| pin == id) {
+            Some(index) => {
+                pinned.remove(index);
+            }
+            None => pinned.push(id.to_owned()),
+        }
+        let pinned: Vec<&str> = pinned.iter().map(String::as_str).collect();
+        if let Err(err) = self.settings.set_strv(PINNED_KEY, pinned.as_slice()) {
+            eprintln!("kestrel-taskbar: cannot save pinned apps: {err}");
+        }
+    }
+}
+
+/// Tells the launched app which display to open on and gives it the activation token.
+fn launch_context() -> gio::AppLaunchContext {
+    gdk::Display::default().map_or_else(gio::AppLaunchContext::new, |display| {
+        display.app_launch_context().upcast()
+    })
+}
+
+fn app_id(app: &DesktopAppInfo) -> String {
+    app.id().map(Into::into).unwrap_or_default()
+}
+
+/// Whether a window with this Wayland app id belongs to the app.
+fn owns(app: &DesktopAppInfo, window_app_id: &str) -> bool {
+    app_id(app).strip_suffix(".desktop") == Some(window_app_id)
+        || app.startup_wm_class().as_deref() == Some(window_app_id)
+}
+
+/// The installed app a window belongs to.
+fn app_for_window(window_app_id: &str) -> Option<DesktopAppInfo> {
+    DesktopAppInfo::new(&format!("{window_app_id}.desktop")).or_else(|| {
+        gio::AppInfo::all()
+            .into_iter()
+            .filter_map(|app| app.downcast::<DesktopAppInfo>().ok())
+            .find(|app| owns(app, window_app_id))
+    })
 }

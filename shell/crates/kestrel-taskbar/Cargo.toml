@@ -7,6 +7,7 @@ edition.workspace = true
 [dependencies]
 gtk.workspace = true
 gtk4-layer-shell.workspace = true
+gio-unix = "0.22"
 glib-unix = "0.22"
 kestrel-style.workspace = true
 wayland-client = "0.31"
