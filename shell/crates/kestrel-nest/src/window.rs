@@ -76,6 +76,16 @@ struct Tab {
     monitor: RefCell<Option<gio::FileMonitor>>,
 }
 
+impl Tab {
+    /// Stops following the folder shown.
+    fn stop(&self) {
+        self.view.close();
+        if let Some(monitor) = self.monitor.take() {
+            monitor.cancel();
+        }
+    }
+}
+
 /// Opens a window showing a folder.
 pub fn open_folder(app: &adw::Application, folder: &gio::File) -> Rc<Window> {
     let window = Window::new(app, Location::Folder(folder.clone()));
@@ -182,6 +192,14 @@ impl Window {
             let sidebar = Sidebar::new(this.clone());
             let path = PathBar::new(this.clone());
             let tab_view = adw::TabView::new();
+            // Tabs switch by the window's own keys, which work on the apps page too: the
+            // tabs' are only heard while one of them has the keyboard.
+            tab_view.remove_shortcuts(
+                adw::TabViewShortcuts::CONTROL_TAB
+                    | adw::TabViewShortcuts::CONTROL_SHIFT_TAB
+                    | adw::TabViewShortcuts::CONTROL_PAGE_UP
+                    | adw::TabViewShortcuts::CONTROL_PAGE_DOWN,
+            );
             let apps = Apps::new(this.clone());
             let search = gtk::SearchEntry::builder()
                 .placeholder_text("Search")
@@ -192,14 +210,6 @@ impl Window {
             let space = gtk::Label::new(None);
             let pie = gtk::DrawingArea::builder()
                 .content_width(16)
-            // Tabs switch by the window's own keys, which work on the apps page too: the
-            // tabs' are only heard while one of them has the keyboard.
-            tab_view.remove_shortcuts(
-                adw::TabViewShortcuts::CONTROL_TAB
-                    | adw::TabViewShortcuts::CONTROL_SHIFT_TAB
-                    | adw::TabViewShortcuts::CONTROL_PAGE_UP
-                    | adw::TabViewShortcuts::CONTROL_PAGE_DOWN,
-            );
                 .content_height(16)
                 .build();
             let progress_list = gtk::Box::new(gtk::Orientation::Vertical, 12);
@@ -451,9 +461,8 @@ impl Window {
             if let Some(window) = strong.take() {
                 window.save_state();
                 window.sidebar.close();
-                let pages: Vec<_> = window.tabs.borrow().iter().map(|tab| tab.page.clone()).collect();
-                for page in pages {
-                    window.close_tab(&page);
+                for tab in window.tabs.borrow().iter() {
+                    tab.stop();
                 }
             }
             glib::Propagation::Proceed
@@ -545,15 +554,6 @@ impl Window {
         }
     }
 
-    /// Brings the header, sidebar and status in line with the tab shown.
-    fn tab_switched(self: &Rc<Self>) {
-        let current = self.tab();
-        // A search belongs to the tab it was typed in.
-        for tab in self.tabs.borrow().iter() {
-            if !Rc::ptr_eq(tab, &current) && tab.view.is_searching() {
-                tab.view.search("");
-            }
-        }
     /// Shows the tab after the one shown (`step` 1) or before it (-1), going round.
     fn step_tab(&self, step: i32) {
         let pages = self.tab_view.n_pages();
@@ -564,6 +564,15 @@ impl Window {
         }
     }
 
+    /// Brings the header, sidebar and status in line with the tab shown.
+    fn tab_switched(self: &Rc<Self>) {
+        let current = self.tab();
+        // A search belongs to the tab it was typed in.
+        for tab in self.tabs.borrow().iter() {
+            if !Rc::ptr_eq(tab, &current) && tab.view.is_searching() {
+                tab.view.search("");
+            }
+        }
         self.chrome();
     }
 
@@ -575,10 +584,7 @@ impl Window {
             };
             tabs.remove(index)
         };
-        tab.view.close();
-        if let Some(monitor) = tab.monitor.take() {
-            monitor.cancel();
-        }
+        tab.stop();
     }
 
     // Navigation.
@@ -1652,14 +1658,14 @@ impl Window {
                 w.tab_view.close_page(&page);
             }
         });
+        action("next-tab", |w| w.step_tab(1));
+        action("previous-tab", |w| w.step_tab(-1));
         action("new-tab", |w| {
             w.add_tab(w.location(), true);
         });
         action("open-new-tab", |w| {
             let folders: Vec<gio::File> = w
                 .view()
-        action("next-tab", |w| w.step_tab(1));
-        action("previous-tab", |w| w.step_tab(-1));
                 .selected()
                 .iter()
                 .filter(|info| files::is_folder(info))
