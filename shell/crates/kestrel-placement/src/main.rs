@@ -7,10 +7,10 @@
 //! Wayfire holds a new window back until this helper has placed it (ipc-rules
 //! "view-pre-map"), so the window never shows at another size first.
 
-use std::io::{self, Read, Write};
-use std::os::unix::net::UnixStream;
+use std::io;
 use std::process::ExitCode;
 
+use kestrel_wayfire::Ipc;
 use serde_json::{Value, json};
 
 /// The default window size, in logical pixels. 960x600 leaves room for the taskbar even on
@@ -137,36 +137,4 @@ fn corners(ipc: &mut Ipc, view: &Value) -> io::Result<Vec<(i64, i64)>> {
             ))
         })
         .collect())
-}
-
-/// A connection to Wayfire's IPC socket: messages are a 32-bit little-endian length, then
-/// JSON.
-struct Ipc(UnixStream);
-
-impl Ipc {
-    fn connect() -> io::Result<Self> {
-        let path = std::env::var_os("WAYFIRE_SOCKET")
-            .ok_or_else(|| io::Error::other("WAYFIRE_SOCKET is not set"))?;
-        Ok(Self(UnixStream::connect(path)?))
-    }
-
-    fn call(&mut self, method: &str, data: Value) -> io::Result<Value> {
-        let request = json!({ "method": method, "data": data }).to_string();
-        let length = u32::try_from(request.len()).map_err(io::Error::other)?;
-        self.0.write_all(&length.to_le_bytes())?;
-        self.0.write_all(request.as_bytes())?;
-        let reply = self.receive()?;
-        match reply.get("error") {
-            Some(error) => Err(io::Error::other(format!("{method}: {error}"))),
-            None => Ok(reply),
-        }
-    }
-
-    fn receive(&mut self) -> io::Result<Value> {
-        let mut length = [0; 4];
-        self.0.read_exact(&mut length)?;
-        let mut message = vec![0; u32::from_le_bytes(length) as usize];
-        self.0.read_exact(&mut message)?;
-        serde_json::from_slice(&message).map_err(io::Error::other)
-    }
 }
