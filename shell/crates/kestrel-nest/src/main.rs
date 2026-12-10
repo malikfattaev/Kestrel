@@ -7,6 +7,7 @@ mod clipboard;
 mod dbus;
 mod dialogs;
 mod files;
+mod folder;
 mod ops;
 mod pathbar;
 mod places;

@@ -12,6 +12,7 @@ use adw::prelude::*;
 use gtk::{gdk, gio, glib, graphene};
 
 use crate::files::{self, SortBy};
+use crate::folder::FolderList;
 use crate::search::Search;
 use crate::thumbs::Need;
 use crate::window::Window;
@@ -29,7 +30,7 @@ pub struct View {
     window: Weak<Window>,
     settings: gio::Settings,
     pub widget: gtk::Stack,
-    directory: gtk::DirectoryList,
+    directory: Rc<FolderList>,
     filter: gtk::CustomFilter,
     filtered: gtk::FilterListModel,
     search: Search,
@@ -61,8 +62,7 @@ pub struct View {
 
 impl View {
     pub fn new(window: Weak<Window>, settings: &gio::Settings) -> Rc<Self> {
-        let directory = gtk::DirectoryList::new(Some(files::ATTRIBUTES), None::<&gio::File>);
-        directory.set_io_priority(glib::Priority::DEFAULT_IDLE);
+        let directory = FolderList::new(files::ATTRIBUTES);
         let show_hidden = Rc::new(Cell::new(settings.boolean("show-hidden")));
         let filter = gtk::CustomFilter::new(glib::clone!(
             #[strong]
@@ -74,7 +74,7 @@ impl View {
                         .is_some_and(|info| !files::is_hidden(info))
             }
         ));
-        let filtered = gtk::FilterListModel::new(Some(directory.clone()), Some(filter.clone()));
+        let filtered = gtk::FilterListModel::new(Some(directory.items.clone()), Some(filter.clone()));
         let sort = Rc::new(Cell::new((
             SortBy::from_id(&settings.string("sort-by")),
             settings.boolean("sort-descending"),
@@ -258,7 +258,7 @@ impl View {
         }
 
         let weak = Rc::downgrade(self);
-        self.directory.connect_loading_notify(move |_| {
+        self.directory.connect_loading(move || {
             if let Some(view) = weak.upgrade() {
                 view.show_loaded();
                 view.update_page();
@@ -268,8 +268,10 @@ impl View {
             }
         });
         let weak = Rc::downgrade(self);
-        self.directory.connect_error_notify(move |directory| {
-            if let (Some(view), Some(error)) = (weak.upgrade(), directory.error()) {
+        self.directory.connect_error(move || {
+            if let Some(view) = weak.upgrade()
+                && let Some(error) = view.directory.error()
+            {
                 view.failed(&error);
             }
         });
@@ -436,7 +438,7 @@ impl View {
         self.location_column.set_visible(false);
         self.sorted.set_model(None::<&gio::ListModel>);
         self.dragged.borrow_mut().clear();
-        self.directory.set_file(Some(folder));
+        self.directory.set_file(folder);
         self.show_loaded();
         self.slow.set(false);
         let weak = Rc::downgrade(self);
@@ -694,6 +696,7 @@ impl View {
 
     pub fn close(&self) {
         self.search.stop();
+        self.directory.stop();
     }
 
     /// Makes a cell an item: right-click, dragging out and, for folders, dropping in.
