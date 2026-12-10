@@ -959,6 +959,8 @@ impl Window {
                         &outcome.errors,
                     );
                 }
+                // Search results do not follow their files.
+                window.view.restart_search();
                 done(&window, outcome);
             },
         );
@@ -1184,6 +1186,7 @@ impl Window {
                     file: renamed.clone(),
                     name: current.to_string(),
                 }));
+                self.view.restart_search();
                 self.view.select_files(vec![renamed]);
             }
             Err(err) => self.toast(&format!("Couldn't rename “{current}”: {}", err.message())),
@@ -1204,7 +1207,10 @@ impl Window {
                     .set_display_name_future(&name, glib::Priority::DEFAULT)
                     .await
                 {
-                    Ok(renamed) => self.view.select_files(vec![renamed]),
+                    Ok(renamed) => {
+                        self.view.restart_search();
+                        self.view.select_files(vec![renamed]);
+                    }
                     Err(err) => self.toast(&format!("Couldn't undo the rename: {}", err.message())),
                 }
             }

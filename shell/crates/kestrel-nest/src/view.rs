@@ -408,7 +408,8 @@ impl View {
         self.update_page();
     }
 
-    fn restart_search(self: &Rc<Self>) {
+    /// Searches again, after the files or what shows of them changed.
+    pub fn restart_search(self: &Rc<Self>) {
         if self.searching.get()
             && let Some(window) = self.window.upgrade()
         {
