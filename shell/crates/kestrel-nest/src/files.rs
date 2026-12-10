@@ -12,7 +12,7 @@ use gtk::{gio, glib};
 pub const ATTRIBUTES: &str = "standard::type,standard::name,standard::display-name,\
 standard::edit-name,standard::is-hidden,standard::is-backup,standard::is-symlink,\
 standard::size,standard::icon,standard::content-type,standard::fast-content-type,\
-standard::target-uri,time::modified,time::created,thumbnail::path,thumbnail::is-valid,\
+standard::target-uri,time::modified,time::created,thumbnail::path-normal,thumbnail::is-valid-normal,\
 access::can-write,access::can-trash,access::can-rename,trash::orig-path,\
 trash::deletion-date";
 

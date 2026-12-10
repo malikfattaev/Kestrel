@@ -13,6 +13,7 @@ use gtk::{gdk, gio, glib, graphene};
 
 use crate::files::{self, SortBy};
 use crate::search::Search;
+use crate::thumbs::Need;
 use crate::window::Window;
 
 const GRID_ICON: i32 = 64;
@@ -779,21 +780,27 @@ impl View {
         let weak_cell = cell.downgrade();
         let weak_image = image.downgrade();
         let shown = info.clone();
+        // The image, while its cell still shows this item.
+        let target = Rc::new(move || {
+            let (cell, image) = (weak_cell.upgrade()?, weak_image.upgrade()?);
+            (item(&cell).as_ref() == Some(&shown)).then_some(image)
+        });
+        let need = glib::clone!(
+            #[strong]
+            target,
+            move || match target() {
+                Some(image) if in_sight(&image) => Need::Now,
+                Some(_) => Need::Soon,
+                None => Need::Gone,
+            }
+        );
         let ready = move |texture: gdk::Texture| {
-            let (Some(cell), Some(image)) = (weak_cell.upgrade(), weak_image.upgrade()) else {
-                return;
-            };
-            if item(&cell).as_ref() == Some(&shown) {
+            if let Some(image) = target() {
                 image.set_paintable(Some(&texture));
-                image.add_css_class("thumbnail");
             }
         };
-        image.remove_css_class("thumbnail");
-        match crate::thumbs::preview(info, ready) {
-            Some(texture) => {
-                image.set_paintable(Some(&texture));
-                image.add_css_class("thumbnail");
-            }
+        match crate::thumbs::preview(info, need, ready) {
+            Some(texture) => image.set_paintable(Some(&texture)),
             None => image.set_from_gicon(
                 &info
                     .icon()
@@ -833,6 +840,17 @@ fn scrolled(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
         .hscrollbar_policy(gtk::PolicyType::Never)
         .vexpand(true)
         .build()
+}
+
+/// Whether a widget of a scrolling view is in the part that shows.
+fn in_sight(widget: &gtk::Image) -> bool {
+    let Some(scroller) = widget.ancestor(gtk::ScrolledWindow::static_type()) else {
+        return false;
+    };
+    widget.is_mapped()
+        && widget.compute_bounds(&scroller).is_some_and(|bounds| {
+            bounds.y() < scroller.height() as f32 && bounds.y() + bounds.height() > 0.0
+        })
 }
 
 /// Whether a point of a grid or list is on an item: grid items are "child" widgets and
