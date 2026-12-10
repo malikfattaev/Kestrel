@@ -242,6 +242,7 @@ impl View {
         let weak = Rc::downgrade(self);
         self.directory.connect_loading_notify(move |_| {
             if let Some(view) = weak.upgrade() {
+                view.show_loaded();
                 view.update_page();
                 if let Some(window) = view.window.upgrade() {
                     window.update_status();
@@ -361,9 +362,10 @@ impl View {
         self.search.stop();
         self.searching.set(false);
         self.location_column.set_visible(false);
-        self.sorted.set_model(Some(&self.filtered));
+        self.sorted.set_model(None::<&gio::ListModel>);
         self.dragged.borrow_mut().clear();
         self.directory.set_file(Some(folder));
+        self.show_loaded();
         self.slow.set(false);
         let weak = Rc::downgrade(self);
         let shown = folder.clone();
@@ -377,6 +379,14 @@ impl View {
             }
         });
         self.update_page();
+    }
+
+    /// Shows the folder's items once all of them are read. Taking them in as they come
+    /// would sort, lay out and draw a large folder again with every lot.
+    fn show_loaded(&self) {
+        if !self.searching.get() && !self.directory.is_loading() {
+            self.sorted.set_model(Some(&self.filtered));
+        }
     }
 
     /// Searches the folder shown and everything in it; an empty query shows the folder.
