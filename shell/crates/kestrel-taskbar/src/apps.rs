@@ -4,6 +4,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gio_unix::DesktopAppInfo;
 use gtk::prelude::*;
@@ -17,6 +18,8 @@ use crate::windows::Windows;
 const SCHEMA: &str = "org.kestrel.taskbar";
 const PINNED_KEY: &str = "pinned-apps";
 const ICON_SIZE: i32 = 30;
+/// How long a launching app's mark may pulse while no window of it shows.
+const LAUNCH_TIMEOUT: Duration = Duration::from_secs(10);
 
 struct Apps {
     container: GBox,
@@ -123,7 +126,11 @@ impl Apps {
         };
         for app in self.buttons.borrow().iter() {
             let owns = |window: &str| owns(&app.app, window);
-            set_class(&app.button, "running", windows.is_open(owns));
+            let running = windows.is_open(owns);
+            set_class(&app.button, "running", running);
+            if running {
+                app.button.remove_css_class("launching");
+            }
             set_class(&app.button, "active", windows.is_active(owns));
         }
         // Once the buttons have their places.
@@ -164,7 +171,7 @@ impl Apps {
             self,
             #[strong]
             app,
-            move |_| apps.open(&app)
+            move |button| apps.open(&app, button)
         ));
 
         let actions = gio::SimpleActionGroup::new();
@@ -226,7 +233,7 @@ impl Apps {
         AppButton { app, button, menu }
     }
 
-    fn open(&self, app: &DesktopAppInfo) {
+    fn open(&self, app: &DesktopAppInfo, button: &Button) {
         if self
             .windows
             .as_ref()
@@ -236,7 +243,19 @@ impl Apps {
         }
         if let Err(err) = app.launch(&[], Some(&launch_context())) {
             eprintln!("kestrel-taskbar: cannot launch {}: {err}", app_id(app));
+            return;
         }
+        // The app takes a moment to show a window; its mark pulses until then, like a
+        // bouncing Dock icon.
+        button.add_css_class("launching");
+        glib::timeout_add_local_once(
+            LAUNCH_TIMEOUT,
+            glib::clone!(
+                #[weak]
+                button,
+                move || button.remove_css_class("launching")
+            ),
+        );
     }
 
     fn toggle_pin(&self, id: &str) {

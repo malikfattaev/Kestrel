@@ -197,6 +197,17 @@ button.app-button.running .app-indicator {
   background: @kestrel_text_dim;
 }
 
+/* An app that is starting pulses its mark until its window shows. */
+@keyframes launching {
+  from { opacity: 1; }
+  to { opacity: 0.2; }
+}
+
+button.app-button.launching .app-indicator {
+  animation: launching 400ms ease-in-out infinite alternate;
+  background: @kestrel_text_dim;
+}
+
 /* The app in front gets a lit tile and a longer, accent mark, as on Windows. */
 button.app-button.active {
   background: rgba(255, 255, 255, 0.08);
