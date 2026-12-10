@@ -17,3 +17,7 @@ picture-uri-dark='file:///usr/share/backgrounds/kestrel/default.png'
 
 [org.gnome.desktop.wm.preferences]
 button-layout='close,minimize,maximize:'
+
+[org.gnome.TextEditor]
+# Opening the editor starts a new document, not the last session.
+restore-session=false
