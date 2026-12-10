@@ -151,8 +151,11 @@ pub fn compare(a: &gio::FileInfo, b: &gio::FileInfo, by: SortBy, descending: boo
         return folders;
     }
     let names = || {
-        glib::FilenameCollationKey::from(a.display_name().as_str())
-            .cmp(&glib::FilenameCollationKey::from(b.display_name().as_str()))
+        let (a, b) = (name_key(a), name_key(b));
+        let order = a
+            .borrow::<glib::FilenameCollationKey>()
+            .cmp(&b.borrow::<glib::FilenameCollationKey>());
+        order
     };
     let order = match by {
         SortBy::Name => Ordering::Equal,
@@ -164,6 +167,20 @@ pub fn compare(a: &gio::FileInfo, b: &gio::FileInfo, by: SortBy, descending: boo
     }
     .then_with(names);
     if descending { order.reverse() } else { order }
+}
+
+/// Where a name stands among others. Sorting asks for it again and again and it is slow
+/// to work out, so each item keeps its own.
+fn name_key(info: &gio::FileInfo) -> glib::BoxedAnyObject {
+    const KEY: &str = "nest::name-key";
+    if let Some(key) = info.attribute_object(KEY).and_downcast() {
+        return key;
+    }
+    let key = glib::BoxedAnyObject::new(glib::FilenameCollationKey::from(
+        info.display_name().as_str(),
+    ));
+    info.set_attribute_object(KEY, &key);
+    key
 }
 
 /// Splits a file name into its stem and extension, keeping ".tar.gz" and the like whole.
