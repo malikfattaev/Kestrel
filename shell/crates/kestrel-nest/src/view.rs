@@ -30,7 +30,8 @@ pub struct View {
     /// The window showing the view: another one after its tab is dragged there.
     window: RefCell<Weak<Window>>,
     settings: gio::Settings,
-    pub widget: gtk::Stack,
+    pub widget: gtk::Overlay,
+    pages: gtk::Stack,
     directory: Rc<FolderList>,
     filter: gtk::CustomFilter,
     filtered: gtk::FilterListModel,
@@ -44,6 +45,9 @@ pub struct View {
     columns: Vec<(SortBy, gtk::ColumnViewColumn)>,
     location_column: gtk::ColumnViewColumn,
     error: adw::StatusPage,
+    /// Says that nothing is here, over a grid or list without items. Clicks go through
+    /// it, so an empty folder still takes a right click and dropped files.
+    empty: adw::StatusPage,
     sort: Rc<Cell<(SortBy, bool)>>,
     show_hidden: Rc<Cell<bool>>,
     grid_mode: Cell<bool>,
@@ -151,16 +155,26 @@ impl View {
                 .valign(gtk::Align::Center)
                 .build();
 
-            let widget = gtk::Stack::new();
-            widget.add_named(&scrolled(&grid), Some("grid"));
-            widget.add_named(&scrolled(&list), Some("list"));
-            widget.add_named(&error, Some("error"));
-            widget.add_named(&spinner, Some("loading"));
+            let pages = gtk::Stack::new();
+            pages.add_named(&scrolled(&grid), Some("grid"));
+            pages.add_named(&scrolled(&list), Some("list"));
+            pages.add_named(&error, Some("error"));
+            pages.add_named(&spinner, Some("loading"));
+
+            let empty = adw::StatusPage::builder()
+                .can_target(false)
+                .visible(false)
+                .build();
+            empty.add_css_class("compact");
+            empty.add_css_class("dim-label");
+            let widget = gtk::Overlay::builder().child(&pages).build();
+            widget.add_overlay(&empty);
 
             Self {
                 window: RefCell::new(window),
                 settings: settings.clone(),
                 widget,
+                pages,
                 directory,
                 filter,
                 filtered,
@@ -174,6 +188,7 @@ impl View {
                 columns,
                 location_column,
                 error,
+                empty,
                 sort,
                 show_hidden,
                 grid_mode: Cell::new(settings.string("view") != "list"),
@@ -275,6 +290,12 @@ impl View {
                 if let Some(window) = view.window() {
                     window.update_status();
                 }
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.search.connect_done(move || {
+            if let Some(view) = weak.upgrade() {
+                view.update_page();
             }
         });
         let weak = Rc::downgrade(self);
@@ -546,7 +567,29 @@ impl View {
         } else {
             "list"
         };
-        self.widget.set_visible_child_name(page);
+        self.pages.set_visible_child_name(page);
+
+        let searching = self.searching.get();
+        let waiting = if searching {
+            self.search.is_running()
+        } else {
+            self.directory.is_loading()
+        };
+        let empty = matches!(page, "grid" | "list") && !waiting && self.sorted.n_items() == 0;
+        if empty {
+            let in_trash = self
+                .directory
+                .file()
+                .is_some_and(|folder| folder.has_uri_scheme("trash"));
+            let (icon, title) = match (searching, in_trash) {
+                (true, _) => ("edit-find-symbolic", "No Results"),
+                (false, true) => ("user-trash-symbolic", "Trash is Empty"),
+                (false, false) => ("folder-symbolic", "Folder is Empty"),
+            };
+            self.empty.set_icon_name(Some(icon));
+            self.empty.set_title(title);
+        }
+        self.empty.set_visible(empty);
     }
 
     fn sync_columns(&self) {

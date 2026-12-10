@@ -1,8 +1,9 @@
 //! Searching a folder and everything in it by name. Folders are read in the background
 //! and matches show as they are found.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
+use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gio, glib};
@@ -17,6 +18,8 @@ const SKIPPED: [&str; 4] = ["/proc", "/sys", "/dev", "/run"];
 pub struct Search {
     pub results: gio::ListStore,
     cancellable: RefCell<Option<gio::Cancellable>>,
+    running: Rc<Cell<bool>>,
+    done: Rc<RefCell<Option<Box<dyn Fn()>>>>,
 }
 
 impl Search {
@@ -24,13 +27,26 @@ impl Search {
         Self {
             results: gio::ListStore::new::<gio::FileInfo>(),
             cancellable: RefCell::default(),
+            running: Rc::default(),
+            done: Rc::default(),
         }
+    }
+
+    /// Whether a search is still going through folders.
+    pub fn is_running(&self) -> bool {
+        self.running.get()
+    }
+
+    /// Calls `done` whenever a search has gone through every folder.
+    pub fn connect_done(&self, done: impl Fn() + 'static) {
+        self.done.replace(Some(Box::new(done)));
     }
 
     pub fn stop(&self) {
         if let Some(cancellable) = self.cancellable.take() {
             cancellable.cancel();
         }
+        self.running.set(false);
     }
 
     /// Finds items under `root` whose names hold every word of `query`.
@@ -43,13 +59,15 @@ impl Search {
         }
         let cancellable = gio::Cancellable::new();
         self.cancellable.replace(Some(cancellable.clone()));
+        self.running.set(true);
         let results = self.results.clone();
         let root = root.clone();
+        let (running, done) = (self.running.clone(), self.done.clone());
         glib::spawn_future_local(async move {
             let mut folders = VecDeque::from([root]);
             while let Some(folder) = folders.pop_front() {
                 if cancellable.is_cancelled() || results.n_items() >= LIMIT {
-                    return;
+                    break;
                 }
                 let Ok(children) = folder
                     .enumerate_children_future(
@@ -91,6 +109,13 @@ impl Search {
                     if !cancellable.is_cancelled() {
                         results.extend_from_slice(&found);
                     }
+                }
+            }
+            // A search cut short has another one running after it.
+            if !cancellable.is_cancelled() {
+                running.set(false);
+                if let Some(done) = done.borrow().as_ref() {
+                    done();
                 }
             }
         });
