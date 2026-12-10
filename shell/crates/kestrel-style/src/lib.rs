@@ -1,6 +1,7 @@
 //! Shared look and feel for every Kestrel shell component.
 
 mod reorder;
+pub mod wallpaper;
 
 pub use reorder::Reorder;
 

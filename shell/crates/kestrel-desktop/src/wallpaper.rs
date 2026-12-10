@@ -1,16 +1,10 @@
 //! Full-screen wallpaper behind everything, following the standard GNOME background setting.
-//! The picture is decoded at the screen's size: a 4K wallpaper on a 1080p screen would
-//! otherwise hold four times the memory it shows.
 
-use std::path::Path;
-
-use gtk::gdk_pixbuf::Pixbuf;
 use gtk::prelude::*;
 use gtk::{Application, ApplicationWindow, ContentFit, Picture, gdk, gio, glib};
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
 
-const SCHEMA: &str = "org.gnome.desktop.background";
-const KEY: &str = "picture-uri";
+use kestrel_style::wallpaper::{KEY, SCHEMA};
 
 pub fn window(app: &Application) -> ApplicationWindow {
     let picture = Picture::builder()
@@ -69,34 +63,9 @@ fn monitor(widget: &impl IsA<gtk::Widget>) -> Option<gdk::Monitor> {
 
 /// Shows the wallpaper from the settings, decoded for the screen the picture is on.
 fn load(picture: &Picture, settings: &gio::Settings) {
-    let Some(monitor) = monitor(picture) else {
-        return;
-    };
-    let Some(path) = gio::File::for_uri(&settings.string(KEY)).path() else {
-        return;
-    };
-    let geometry = monitor.geometry();
-    let width = (f64::from(geometry.width()) * monitor.scale()).round() as i32;
-    let height = (f64::from(geometry.height()) * monitor.scale()).round() as i32;
-    match decode(&path, width, height) {
-        Ok(texture) => picture.set_paintable(Some(&texture)),
-        Err(err) => eprintln!("kestrel-desktop: cannot load {}: {err}", path.display()),
+    if let Some(texture) =
+        monitor(picture).and_then(|monitor| kestrel_style::wallpaper::texture(settings, &monitor))
+    {
+        picture.set_paintable(Some(&texture));
     }
-}
-
-/// The image at `path`, scaled down to just cover `width` × `height` pixels.
-fn decode(path: &Path, width: i32, height: i32) -> Result<gdk::Texture, glib::Error> {
-    let (_, image_width, image_height) = Pixbuf::file_info(path).ok_or_else(|| {
-        glib::Error::new(glib::FileError::Inval, "not an image the system can read")
-    })?;
-    let scale = (f64::from(width) / f64::from(image_width))
-        .max(f64::from(height) / f64::from(image_height))
-        .min(1.0);
-    let pixbuf = Pixbuf::from_file_at_scale(
-        path,
-        (f64::from(image_width) * scale).ceil() as i32,
-        (f64::from(image_height) * scale).ceil() as i32,
-        false,
-    )?;
-    Ok(gdk::Texture::for_pixbuf(&pixbuf))
 }
