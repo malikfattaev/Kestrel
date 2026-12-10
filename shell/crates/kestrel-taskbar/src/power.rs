@@ -11,6 +11,7 @@ pub fn widget() -> gtk::MenuButton {
 
     let content = GBox::new(Orientation::Vertical, 2);
     let popover = Popover::builder().child(&content).has_arrow(false).build();
+    kestrel_style::fade_in(&popover);
 
     let entries: [(&str, &str, fn()); 3] = [
         ("Log Out", "system-log-out-symbolic", || {

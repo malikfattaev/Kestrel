@@ -115,6 +115,7 @@ impl Launcher {
         window.set_exclusive_zone(-1);
 
         let menu = PopoverMenu::from_model(None::<&gio::MenuModel>);
+        kestrel_style::fade_in(&menu);
         menu.set_parent(&results);
         menu.set_has_arrow(false);
 
