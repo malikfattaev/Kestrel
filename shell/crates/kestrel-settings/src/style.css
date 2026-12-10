@@ -1,0 +1,14 @@
+/* Wallpaper tiles: rounded, the one in use ringed in the accent color. */
+.wallpaper-tile {
+  border-radius: 8px;
+}
+
+flowbox.wallpapers > flowboxchild {
+  background: none;
+  border-radius: 11px;
+  padding: 3px;
+}
+
+flowbox.wallpapers > flowboxchild:selected {
+  box-shadow: inset 0 0 0 2px var(--accent-bg-color);
+}

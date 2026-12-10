@@ -696,6 +696,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "kestrel-settings"
+version = "0.1.0"
+dependencies = [
+ "gtk4",
+ "kestrel-wayfire",
+ "kestrel-xkb",
+ "libadwaita",
+ "serde_json",
+]
+
+[[package]]
 name = "kestrel-style"
 version = "0.1.0"
 dependencies = [
@@ -713,7 +724,7 @@ dependencies = [
  "gtk4-layer-shell",
  "kestrel-style",
  "kestrel-wayfire",
- "roxmltree",
+ "kestrel-xkb",
  "serde_json",
  "wayland-client",
  "wayland-protocols-wlr",
@@ -724,6 +735,13 @@ name = "kestrel-wayfire"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+]
+
+[[package]]
+name = "kestrel-xkb"
+version = "0.1.0"
+dependencies = [
+ "roxmltree",
 ]
 
 [[package]]

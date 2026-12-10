@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Settings
+Comment=Change the wallpaper, keyboard layouts, and when the computer locks and sleeps
+Exec=kestrel-settings
+Icon=preferences-system
+Categories=Settings;System;
+Keywords=preferences;wallpaper;background;keyboard;layout;language;lock;sleep;screen;
+StartupNotify=true

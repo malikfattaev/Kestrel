@@ -1,0 +1,13 @@
+[package]
+name = "kestrel-settings"
+description = "Kestrel Settings: wallpaper, keyboard, lock and sleep"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+adw = { package = "libadwaita", version = "0.9", features = ["v1_6"] }
+gtk.workspace = true
+kestrel-wayfire.workspace = true
+kestrel-xkb.workspace = true
+serde_json.workspace = true
