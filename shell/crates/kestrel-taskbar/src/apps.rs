@@ -1,19 +1,16 @@
-//! Kestrel dock: pinned apps at the bottom of the screen.
-
-mod windows;
+//! Apps in the middle of the taskbar.
 
 use std::fs;
 use std::process::Command;
 use std::rc::Rc;
 
 use gtk::prelude::*;
-use gtk::{Align, Application, ApplicationWindow, Box as GBox, Button, Image, Orientation, glib};
-use gtk4_layer_shell::{Edge, Layer, LayerShell};
+use gtk::{Align, Box as GBox, Button, Image, Orientation};
 
-use windows::Windows;
+use crate::windows::Windows;
 
-/// Apps pinned to the dock: desktop entry id, plus optional (name, icon) overrides
-/// for apps whose own branding reads poorly in a dock.
+/// Apps pinned to the taskbar: desktop entry id, plus optional (name, icon) overrides
+/// for apps whose own branding reads poorly at this size.
 const PINNED: &[(&str, Option<(&str, &str)>)] = &[
     ("org.gnome.Nautilus", Some(("Files", "folder-blue"))),
     ("firefox", None),
@@ -21,44 +18,12 @@ const PINNED: &[(&str, Option<(&str, &str)>)] = &[
     ("org.gnome.TextEditor", None),
 ];
 
-const ICON_SIZE: i32 = 48;
-/// Space between the dock and maximized windows above it.
-const WINDOW_GAP: i32 = 3;
-const BOTTOM_MARGIN: i32 = 12;
-/// Room at the sides for the dock's shadow.
-const SIDE_MARGIN: i32 = 8;
+const ICON_SIZE: i32 = 30;
 
-fn main() -> glib::ExitCode {
-    let app = Application::builder()
-        .application_id("org.kestrel.Dock")
-        .build();
-    app.connect_activate(build);
-    app.run()
-}
-
-fn build(app: &Application) {
-    kestrel_style::load();
-
-    let window = ApplicationWindow::builder().application(app).build();
-    window.add_css_class("kestrel-dock");
-    window.init_layer_shell();
-    window.set_layer(Layer::Top);
-    window.set_anchor(Edge::Bottom, true);
-    window.set_margin(Edge::Bottom, 0);
-    window.auto_exclusive_zone_enable();
-
-    let dock = GBox::new(Orientation::Horizontal, 6);
-    dock.add_css_class("dock");
-    // The window reserves its whole height, so the top margin is the gap to windows.
-    dock.set_margin_top(WINDOW_GAP);
-    dock.set_margin_bottom(BOTTOM_MARGIN);
-    dock.set_margin_start(SIDE_MARGIN);
-    dock.set_margin_end(SIDE_MARGIN);
-
-    let windows = Windows::connect();
-    if windows.is_none() {
-        eprintln!("kestrel-dock: no window list from the compositor, icons only launch apps");
-    }
+/// The pinned apps, in the middle of the taskbar.
+pub fn widget(windows: Option<Rc<Windows>>) -> GBox {
+    let container = GBox::new(Orientation::Horizontal, 4);
+    container.add_css_class("apps");
 
     let mut items = Vec::new();
     for (id, overrides) in PINNED {
@@ -70,8 +35,8 @@ fn build(app: &Application) {
             entry.icon = (*icon).into();
         }
         let entry = Rc::new(entry);
-        let button = dock_item(Rc::clone(&entry), windows.clone());
-        dock.append(&button);
+        let button = app_button(Rc::clone(&entry), windows.clone());
+        container.append(&button);
         items.push((button, entry));
     }
 
@@ -79,22 +44,20 @@ fn build(app: &Application) {
         mark_running(windows, &items);
         windows.connect_changed(move |windows| mark_running(windows, &items));
     }
-
-    window.set_child(Some(&dock));
-    window.present();
+    container
 }
 
-/// A dock icon: brings the app's open window to the front, or launches the app.
-/// A dot under the icon shows while the app is running.
-fn dock_item(entry: Rc<DesktopEntry>, windows: Option<Rc<Windows>>) -> Button {
+/// An app icon: brings the app's open window to the front, or launches the app.
+/// A mark under the icon shows while the app is running.
+fn app_button(entry: Rc<DesktopEntry>, windows: Option<Rc<Windows>>) -> Button {
     let icon = Image::from_icon_name(&entry.icon);
     icon.set_pixel_size(ICON_SIZE);
 
     let indicator = GBox::new(Orientation::Horizontal, 0);
-    indicator.add_css_class("dock-indicator");
+    indicator.add_css_class("app-indicator");
     indicator.set_halign(Align::Center);
 
-    let content = GBox::new(Orientation::Vertical, 3);
+    let content = GBox::new(Orientation::Vertical, 2);
     content.append(&icon);
     content.append(&indicator);
 
@@ -102,7 +65,7 @@ fn dock_item(entry: Rc<DesktopEntry>, windows: Option<Rc<Windows>>) -> Button {
         .child(&content)
         .tooltip_text(&entry.name)
         .build();
-    button.add_css_class("dock-item");
+    button.add_css_class("app-button");
     button.connect_clicked(move |_| {
         if windows
             .as_ref()
@@ -111,7 +74,7 @@ fn dock_item(entry: Rc<DesktopEntry>, windows: Option<Rc<Windows>>) -> Button {
             return;
         }
         if let Err(err) = Command::new("gtk4-launch").arg(&entry.id).spawn() {
-            eprintln!("kestrel-dock: failed to launch {}: {err}", entry.id);
+            eprintln!("kestrel-taskbar: failed to launch {}: {err}", entry.id);
         }
     });
     button
@@ -127,7 +90,7 @@ fn mark_running(windows: &Windows, items: &[(Button, Rc<DesktopEntry>)]) {
     }
 }
 
-/// The bits of a .desktop file the dock needs.
+/// The bits of a .desktop file the taskbar needs.
 struct DesktopEntry {
     id: String,
     name: String,

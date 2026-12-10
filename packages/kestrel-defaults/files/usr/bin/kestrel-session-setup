@@ -21,10 +21,8 @@ trap 'kill -- "-$watcher" 2>/dev/null' EXIT
 
 kestrel-desktop &
 desktop=$!
-kestrel-panel &
-panel=$!
-kestrel-dock &
-dock=$!
+kestrel-taskbar &
+taskbar=$!
 
 # The shell components exit when the compositor goes away.
-wait "$desktop" "$panel" "$dock"
+wait "$desktop" "$taskbar"

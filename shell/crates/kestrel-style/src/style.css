@@ -1,4 +1,4 @@
-/* Kestrel shell stylesheet: dark, soft pastel, macOS-like. */
+/* Kestrel shell stylesheet: dark and soft pastel. */
 
 @define-color kestrel_text #eceff4;
 @define-color kestrel_text_dim #9aa3b5;
@@ -7,59 +7,10 @@
 @define-color kestrel_surface rgba(32, 34, 46, 0.94);
 @define-color kestrel_border rgba(255, 255, 255, 0.10);
 
-window.kestrel-panel,
-window.kestrel-dock,
+window.kestrel-taskbar,
 window.kestrel-desktop,
 window.kestrel-wallpaper {
   background: transparent;
-}
-
-/* ---------- Top panel ---------- */
-
-/* No bar of its own: text and icons sit directly on the wallpaper, like macOS. */
-.bar {
-  background: none;
-  color: @kestrel_text;
-  font-family: "Ubuntu";
-  font-size: 13px;
-  min-height: 30px;
-  padding: 0 6px;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
-}
-
-button.brand,
-menubutton.status-button > button {
-  background: none;
-  border: none;
-  border-radius: 7px;
-  box-shadow: none;
-  color: @kestrel_text;
-  min-height: 24px;
-  padding: 0 9px;
-  transition: background 150ms ease;
-}
-
-button.brand {
-  font-weight: 700;
-}
-
-button.brand:hover,
-menubutton.status-button > button:hover,
-menubutton.status-button > button:checked {
-  background: rgba(255, 255, 255, 0.14);
-}
-
-menubutton.status-button image {
-  -gtk-icon-size: 16px;
-  -gtk-icon-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
-}
-
-.clock {
-  font-weight: 500;
-}
-
-.status {
-  padding: 0 2px;
 }
 
 /* ---------- Popovers and menus ---------- */
@@ -75,10 +26,10 @@ popover > contents {
 }
 
 popover {
-  margin-top: 6px;
+  margin: 6px 0;
 }
 
-.status popover > contents {
+.tray popover > contents {
   padding: 12px;
 }
 
@@ -135,41 +86,97 @@ popover scale slider {
   min-width: 16px;
 }
 
-/* ---------- Dock ---------- */
+/* ---------- Taskbar ---------- */
 
-.dock {
-  background: rgba(36, 38, 52, 0.55);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 22px;
-  /* Casts downwards only: the dock window has no room above the dock. */
-  box-shadow: 0 6px 12px -6px rgba(0, 0, 0, 0.45);
-  padding: 8px 10px;
+/* A floating pill along the bottom of the screen. */
+.taskbar {
+  background: linear-gradient(rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.02)),
+    rgba(30, 32, 44, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  /* Casts downwards only: the taskbar window has little room above the bar. */
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.06), 0 6px 12px -6px rgba(0, 0, 0, 0.45);
+  color: @kestrel_text;
+  font-family: "Ubuntu";
+  padding: 4px 6px;
 }
 
-button.dock-item {
+button.start,
+button.app-button,
+menubutton.tray-button > button {
   background: none;
   border: none;
-  border-radius: 14px;
   box-shadow: none;
-  padding: 5px 5px 2px;
+  color: @kestrel_text;
   transition: background 150ms ease;
 }
 
-button.dock-item:hover {
-  background: rgba(255, 255, 255, 0.08);
+button.start {
+  border-radius: 999px;
+  padding: 6px;
 }
 
-/* Running apps get a dot under their icon, like macOS. */
-.dock-indicator {
+button.app-button {
+  border-radius: 12px;
+  padding: 3px 6px 1px;
+}
+
+menubutton.tray-button > button {
+  border-radius: 999px;
+  min-height: 30px;
+  padding: 0 10px;
+}
+
+button.start:hover,
+button.app-button:hover,
+menubutton.tray-button > button:hover {
+  background: rgba(255, 255, 255, 0.10);
+}
+
+menubutton.tray-button > button:checked {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+menubutton.tray-button image {
+  -gtk-icon-size: 16px;
+}
+
+.clock-time {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.clock-date {
+  color: @kestrel_text_dim;
+  font-size: 11px;
+}
+
+popover calendar {
+  background: none;
+  border: none;
+  color: @kestrel_text;
+}
+
+popover calendar > grid > label.day-number {
+  border-radius: 999px;
+}
+
+popover calendar > grid > label.day-number:selected {
+  background: @kestrel_accent;
+  color: @kestrel_on_accent;
+}
+
+/* Running apps get a short bar under their icon. */
+.app-indicator {
   background: transparent;
   border-radius: 999px;
-  min-height: 4px;
-  min-width: 4px;
-  transition: background 150ms ease;
+  min-height: 3px;
+  min-width: 6px;
+  transition: background 150ms ease, min-width 150ms ease;
 }
 
-button.dock-item.running .dock-indicator {
-  background: @kestrel_text;
+button.app-button.running .app-indicator {
+  background: @kestrel_text_dim;
 }
 
 /* ---------- Desktop icons ---------- */

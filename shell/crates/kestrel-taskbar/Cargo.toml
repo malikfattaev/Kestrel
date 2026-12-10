@@ -1,6 +1,6 @@
 [package]
-name = "kestrel-dock"
-description = "Kestrel dock"
+name = "kestrel-taskbar"
+description = "Kestrel taskbar: start button, apps and system status"
 version.workspace = true
 edition.workspace = true
 

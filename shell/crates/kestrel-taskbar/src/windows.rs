@@ -1,4 +1,4 @@
-//! Open windows, tracked through the wlr foreign toplevel protocol, so the dock can mark
+//! Open windows, tracked through the wlr foreign toplevel protocol, so the taskbar can mark
 //! running apps and bring an app's window back (also from minimized) instead of launching
 //! the app again.
 
@@ -94,7 +94,7 @@ impl Windows {
         };
         window.handle.activate(seat);
         if let Err(err) = self.connection.flush() {
-            eprintln!("kestrel-dock: wayland flush failed: {err}");
+            eprintln!("kestrel-taskbar: wayland flush failed: {err}");
         }
         true
     }
@@ -104,11 +104,11 @@ impl Windows {
         if let Some(guard) = queue.prepare_read()
             && let Err(err) = guard.read()
         {
-            eprintln!("kestrel-dock: lost the window list: {err}");
+            eprintln!("kestrel-taskbar: lost the window list: {err}");
             return ControlFlow::Break;
         }
         if let Err(err) = queue.dispatch_pending(&mut self.state.borrow_mut()) {
-            eprintln!("kestrel-dock: lost the window list: {err}");
+            eprintln!("kestrel-taskbar: lost the window list: {err}");
             return ControlFlow::Break;
         }
         let _ = self.connection.flush();

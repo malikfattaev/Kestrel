@@ -19,7 +19,7 @@ The goal: a system that stays light on resources but is comfortable from the fir
 
 | Folder       | What lives there                                      |
 |--------------|-------------------------------------------------------|
-| `shell/`     | Kestrel desktop shell in Rust: panel, launcher, settings |
+| `shell/`     | Rust desktop shell: desktop, taskbar, settings        |
 | `iso/`       | archiso profile used to build the installable image   |
 | `packages/`  | PKGBUILDs for Kestrel's own packages                  |
 | `branding/`  | Logo, wallpapers and themes                           |
