@@ -27,7 +27,7 @@ const APP_ID: &str = "org.kestrel.Nest";
 const IDLE: Duration = Duration::from_secs(10);
 
 /// Shortcuts that work anywhere in a window.
-const ACCELS: [(&str, &[&str]); 12] = [
+const ACCELS: [(&str, &[&str]); 15] = [
     ("app.new-window", &["<Control>n"]),
     ("win.close", &["<Control>w"]),
     ("win.back", &["<Alt>Left", "Back"]),
@@ -40,6 +40,9 @@ const ACCELS: [(&str, &[&str]); 12] = [
     ("win.new-folder", &["<Control><Shift>n"]),
     ("win.view::grid", &["<Control>1"]),
     ("win.view::list", &["<Control>2"]),
+    ("win.zoom-in", &["<Control>plus", "<Control>equal", "<Control>KP_Add"]),
+    ("win.zoom-out", &["<Control>minus", "<Control>KP_Subtract"]),
+    ("win.zoom-reset", &["<Control>0", "<Control>KP_0"]),
 ];
 
 fn main() -> glib::ExitCode {

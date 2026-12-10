@@ -27,6 +27,14 @@
       <default>false</default>
       <summary>Sort in reverse order</summary>
     </key>
+    <key name="grid-icon-size" type="i">
+      <default>64</default>
+      <summary>Size of icons in the grid</summary>
+    </key>
+    <key name="list-icon-size" type="i">
+      <default>24</default>
+      <summary>Size of icons in the list</summary>
+    </key>
     <key name="window-width" type="i">
       <default>980</default>
       <summary>Width of new windows</summary>

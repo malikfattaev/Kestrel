@@ -16,8 +16,9 @@ use crate::search::Search;
 use crate::thumbs::Need;
 use crate::window::Window;
 
-const GRID_ICON: i32 = 64;
-const LIST_ICON: i32 = 24;
+/// The icon sizes zooming steps through.
+const GRID_SIZES: [i32; 4] = [48, 64, 96, 128];
+const LIST_SIZES: [i32; 3] = [16, 24, 32];
 /// The most columns the grid lays out. It keeps thirty rows of them as widgets at all
 /// times, so a wider limit costs memory and time in every large folder.
 const GRID_COLUMNS: u32 = 16;
@@ -26,6 +27,7 @@ const SLOW: Duration = Duration::from_millis(400);
 
 pub struct View {
     window: Weak<Window>,
+    settings: gio::Settings,
     pub widget: gtk::Stack,
     directory: gtk::DirectoryList,
     filter: gtk::CustomFilter,
@@ -97,7 +99,7 @@ impl View {
         Rc::new_cyclic(|this: &Weak<Self>| {
             let grid = gtk::GridView::builder()
                 .model(&selection)
-                .factory(&grid_factory(this.clone()))
+                .factory(&grid_factory(this.clone(), settings.int("grid-icon-size")))
                 .enable_rubberband(true)
                 .max_columns(GRID_COLUMNS)
                 .build();
@@ -112,7 +114,7 @@ impl View {
             for by in SortBy::ALL {
                 let column = gtk::ColumnViewColumn::builder()
                     .title(by.label())
-                    .factory(&list_factory(this.clone(), Some(by)))
+                    .factory(&list_factory(this.clone(), Some(by), settings.int("list-icon-size")))
                     .sorter(&gtk::CustomSorter::new(|_, _| gtk::Ordering::Equal))
                     .resizable(true)
                     .expand(by == SortBy::Name)
@@ -130,7 +132,7 @@ impl View {
             }
             let location_column = gtk::ColumnViewColumn::builder()
                 .title("Location")
-                .factory(&list_factory(this.clone(), None))
+                .factory(&list_factory(this.clone(), None, 0))
                 .resizable(true)
                 .fixed_width(200)
                 .visible(false)
@@ -156,6 +158,7 @@ impl View {
 
             Self {
                 window,
+                settings: settings.clone(),
                 widget,
                 directory,
                 filter,
@@ -208,6 +211,20 @@ impl View {
                 "view" => {
                     view.grid_mode.set(settings.string(key) != "list");
                     view.update_page();
+                }
+                "grid-icon-size" => view
+                    .grid
+                    .set_factory(Some(&grid_factory(weak.clone(), settings.int(key)))),
+                "list-icon-size" => {
+                    if let Some((by, column)) =
+                        view.columns.iter().find(|(by, _)| *by == SortBy::Name)
+                    {
+                        column.set_factory(Some(&list_factory(
+                            weak.clone(),
+                            Some(*by),
+                            settings.int(key),
+                        )));
+                    }
                 }
                 _ => {}
             }
@@ -300,6 +317,7 @@ impl View {
         ] {
             self.connect_background(activatable);
             drag_items_not_rubberband(activatable);
+            self.zoom_with_wheel(activatable);
         }
         let weak = Rc::downgrade(self);
         self.grid.connect_activate(move |_, position| {
@@ -357,6 +375,59 @@ impl View {
             }
         });
         widget.add_controller(click);
+    }
+
+    /// Makes the icons bigger (`step` 1), smaller (-1) or as they were at first (0).
+    pub fn zoom(&self, step: i32) {
+        let (key, sizes) = if self.grid_mode.get() {
+            ("grid-icon-size", &GRID_SIZES[..])
+        } else {
+            ("list-icon-size", &LIST_SIZES[..])
+        };
+        let nearest = |size: i32| {
+            (0..sizes.len())
+                .min_by_key(|&i| (sizes[i] - size).abs())
+                .unwrap_or(0)
+        };
+        let index = if step == 0 {
+            let default = self
+                .settings
+                .default_value(key)
+                .and_then(|value| value.get::<i32>())
+                .unwrap_or(sizes[0]);
+            nearest(default)
+        } else {
+            (nearest(self.settings.int(key)) as i32 + step).clamp(0, sizes.len() as i32 - 1)
+                as usize
+        };
+        let _ = self.settings.set_int(key, sizes[index]);
+    }
+
+    /// Ctrl with the mouse wheel zooms, as in a browser.
+    fn zoom_with_wheel(self: &Rc<Self>, items: &gtk::Widget) {
+        let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+        let weak = Rc::downgrade(self);
+        // A touchpad scrolls in small amounts: a step takes a whole notch.
+        let moved = Cell::new(0.0);
+        scroll.connect_scroll(move |scroll, _, dy| {
+            if !scroll
+                .current_event_state()
+                .contains(gdk::ModifierType::CONTROL_MASK)
+            {
+                moved.set(0.0);
+                return glib::Propagation::Proceed;
+            }
+            let Some(view) = weak.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            moved.set(moved.get() + dy);
+            if moved.get().abs() >= 1.0 {
+                view.zoom(if moved.get() < 0.0 { 1 } else { -1 });
+                moved.set(0.0);
+            }
+            glib::Propagation::Stop
+        });
+        items.add_controller(scroll);
     }
 
     pub fn show(self: &Rc<Self>, folder: &gio::File) {
@@ -946,10 +1017,12 @@ fn drop_action(
     }
 }
 
-fn grid_factory(view: Weak<View>) -> gtk::SignalListItemFactory {
+fn grid_factory(view: Weak<View>, icon: i32) -> gtk::SignalListItemFactory {
+    // Names get more room beside bigger icons.
+    let chars = 8 + icon / 16;
     let factory = gtk::SignalListItemFactory::new();
     factory.connect_setup(move |_, cell| {
-        let image = gtk::Image::builder().pixel_size(GRID_ICON).build();
+        let image = gtk::Image::builder().pixel_size(icon).build();
         image.add_css_class("icon");
         let label = gtk::Label::builder()
             .wrap(true)
@@ -957,8 +1030,8 @@ fn grid_factory(view: Weak<View>) -> gtk::SignalListItemFactory {
             .lines(2)
             .ellipsize(gtk::pango::EllipsizeMode::Middle)
             .justify(gtk::Justification::Center)
-            .width_chars(12)
-            .max_width_chars(12)
+            .width_chars(chars)
+            .max_width_chars(chars)
             .build();
         let content = gtk::Box::new(gtk::Orientation::Vertical, 4);
         content.add_css_class("grid-item");
@@ -988,7 +1061,7 @@ fn grid_factory(view: Weak<View>) -> gtk::SignalListItemFactory {
 
 /// A column of the list: the name with its icon, a detail, or for search results the
 /// folder each one is in (`by` None).
-fn list_factory(view: Weak<View>, by: Option<SortBy>) -> gtk::SignalListItemFactory {
+fn list_factory(view: Weak<View>, by: Option<SortBy>, icon: i32) -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
     let setup_view = view.clone();
     factory.connect_setup(move |_, cell| {
@@ -1003,7 +1076,7 @@ fn list_factory(view: Weak<View>, by: Option<SortBy>) -> gtk::SignalListItemFact
             .hexpand(true)
             .build();
         let content = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-        let image = gtk::Image::builder().pixel_size(LIST_ICON).build();
+        let image = gtk::Image::builder().pixel_size(icon).build();
         if by == Some(SortBy::Name) {
             image.add_css_class("icon");
             content.append(&image);

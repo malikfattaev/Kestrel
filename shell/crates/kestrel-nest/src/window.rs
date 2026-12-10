@@ -1698,3 +1698,8 @@ fn draw_pie(area: &gtk::DrawingArea, cr: &gtk::cairo::Context, width: i32, heigh
     cr.close_path();
     let _ = cr.fill();
 }
+    let zoom = gio::Menu::new();
+    zoom.append_item(&menu_item("Zoom In", "win.zoom-in", Some("<Control>plus")));
+    zoom.append_item(&menu_item("Zoom Out", "win.zoom-out", Some("<Control>minus")));
+    zoom.append_item(&menu_item("Reset Size", "win.zoom-reset", Some("<Control>0")));
+    menu.append_section(None, &zoom);
