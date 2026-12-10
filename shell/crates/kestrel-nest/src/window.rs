@@ -931,6 +931,43 @@ impl Window {
         });
     }
 
+    /// Opens the terminal in a folder.
+    fn open_terminal(&self, folder: &gio::File) {
+        let Some(path) = folder.path() else {
+            return;
+        };
+        let Some(terminal) = terminal() else {
+            self.toast("No terminal app is installed");
+            return;
+        };
+        let Ok(argv) = glib::shell_parse_argv(terminal.commandline().unwrap_or_default()) else {
+            return;
+        };
+        // The app's own placeholders for files and the like have nothing to stand for.
+        let argv: Vec<&std::ffi::OsStr> = argv
+            .iter()
+            .filter(|arg| !arg.to_string_lossy().starts_with('%'))
+            .map(|arg| arg.as_os_str())
+            .collect();
+        // Terminals start in the folder they are started from, a running one too.
+        let launcher = gio::SubprocessLauncher::new(gio::SubprocessFlags::NONE);
+        launcher.set_cwd(&path);
+        if let Some(display) = gdk::Display::default()
+            && let Some(token) = display
+                .app_launch_context()
+                .startup_notify_id(Some(&terminal), &[])
+        {
+            launcher.setenv("XDG_ACTIVATION_TOKEN", &token, true);
+        }
+        if let Err(err) = launcher.spawn(&argv) {
+            self.toast(&format!(
+                "Couldn't open {}: {}",
+                terminal.display_name(),
+                err.message()
+            ));
+        }
+    }
+
     pub fn launch_app(&self, app: &gio::AppInfo) {
         let context = gdk::Display::default().map(|display| display.app_launch_context());
         if let Err(err) = app.launch(&[], context.as_ref()) {
@@ -1116,17 +1153,22 @@ impl Window {
         self.transfer(files, &folder, cut);
     }
 
-    async fn new_item(self: &Rc<Self>, is_folder: bool) {
+    async fn new_item(self: &Rc<Self>, kind: NewItem) {
         let Some(folder) = self.location().folder().cloned() else {
             return;
         };
         if !self.can_write.get() {
             return;
         }
-        let (heading, initial) = if is_folder {
-            ("New Folder", "New Folder")
-        } else {
-            ("New Text File", "Untitled.txt")
+        let is_folder = matches!(kind, NewItem::Folder);
+        let template_name = match &kind {
+            NewItem::Template(template) => template.basename().map(|name| name.display().to_string()),
+            _ => None,
+        };
+        let (heading, initial) = match &kind {
+            NewItem::Folder => ("New Folder", "New Folder"),
+            NewItem::TextFile => ("New Text File", "Untitled.txt"),
+            NewItem::Template(_) => ("New Document", template_name.as_deref().unwrap_or_default()),
         };
         let initial = ops::unique(&folder, initial, is_folder, "");
         let initial = initial
@@ -1148,12 +1190,18 @@ impl Window {
             return;
         };
         let file = folder.child(&name);
-        let made = if is_folder {
-            file.make_directory_future(glib::Priority::DEFAULT).await
-        } else {
-            file.create_future(gio::FileCreateFlags::NONE, glib::Priority::DEFAULT)
+        let made = match &kind {
+            NewItem::Folder => file.make_directory_future(glib::Priority::DEFAULT).await,
+            NewItem::TextFile => file
+                .create_future(gio::FileCreateFlags::NONE, glib::Priority::DEFAULT)
                 .await
-                .map(|_| ())
+                .map(|_| ()),
+            NewItem::Template(template) => {
+                template
+                    .copy_future(&file, gio::FileCopyFlags::NONE, glib::Priority::DEFAULT)
+                    .0
+                    .await
+            }
         };
         match made {
             Ok(()) => {
@@ -1319,7 +1367,8 @@ impl Window {
         if local && archives {
             more.push(("Extract Here", "win.extract", None));
         }
-        if single && all_folders {
+        if single && all_folders && local {
+            more.push(("Open in Terminal", "win.open-terminal", None));
             more.push(("Add to Sidebar", "win.add-bookmark", None));
         }
         if !more.is_empty() {
@@ -1362,6 +1411,9 @@ impl Window {
                 Some("<Control><Shift>n"),
             ));
             new.append(Some("New Text File"), Some("win.new-file"));
+            if let Some(templates) = templates_menu() {
+                new.append_submenu(Some("New Document"), &templates);
+            }
             menu.append_section(None, &new);
             if clipboard::has_files(&self.window.clipboard()) {
                 let paste = gio::Menu::new();
@@ -1379,6 +1431,7 @@ impl Window {
         menu.append_section(None, &view_options());
         let folder_section = gio::Menu::new();
         if !places::in_trash(&folder) && folder.path().is_some() {
+            folder_section.append(Some("Open in Terminal"), Some("win.open-terminal"));
             folder_section.append(Some("Add to Sidebar"), Some("win.add-folder-bookmark"));
         }
         folder_section.append_item(&menu_item(
@@ -1473,12 +1526,30 @@ impl Window {
         });
         action("new-folder", |w| {
             let w = Rc::clone(w);
-            glib::spawn_future_local(async move { w.new_item(true).await });
+            glib::spawn_future_local(async move { w.new_item(NewItem::Folder).await });
         });
         action("new-file", |w| {
             let w = Rc::clone(w);
-            glib::spawn_future_local(async move { w.new_item(false).await });
+            glib::spawn_future_local(async move { w.new_item(NewItem::TextFile).await });
         });
+        with_string("new-from-template", |w, uri| {
+            let w = Rc::clone(w);
+            let template = gio::File::for_uri(uri);
+            glib::spawn_future_local(async move { w.new_item(NewItem::Template(template)).await });
+        });
+        action("open-terminal", |w| {
+            let selected = w.view.selected();
+            let folder = match selected.as_slice() {
+                [info] if files::is_folder(info) => files::target(info),
+                _ => w.location().folder().cloned(),
+            };
+            if let Some(folder) = folder {
+                w.open_terminal(&folder);
+            }
+        });
+        action("zoom-in", |w| w.view.zoom(1));
+        action("zoom-out", |w| w.view.zoom(-1));
+        action("zoom-reset", |w| w.view.zoom(0));
         action("rename", |w| {
             let w = Rc::clone(w);
             glib::spawn_future_local(async move { w.rename().await });
@@ -1603,6 +1674,56 @@ impl Window {
     }
 }
 
+/// What a new item is made from.
+enum NewItem {
+    Folder,
+    TextFile,
+    Template(gio::File),
+}
+
+/// The user's terminal app.
+fn terminal() -> Option<gio::AppInfo> {
+    gio::AppInfo::all().into_iter().find(|app| {
+        app.should_show()
+            && app
+                .downcast_ref::<gio_unix::DesktopAppInfo>()
+                .and_then(|app| app.categories())
+                .is_some_and(|categories| categories.split(';').any(|c| c == "TerminalEmulator"))
+    })
+}
+
+/// New documents from the files in the user's Templates folder, its folders as submenus.
+fn templates_menu() -> Option<gio::Menu> {
+    let folder = glib::user_special_dir(glib::UserDirectory::Templates)
+        .filter(|folder| *folder != glib::home_dir())?;
+    fn folder_menu(folder: &std::path::Path) -> Option<gio::Menu> {
+        let mut entries: Vec<_> = std::fs::read_dir(folder)
+            .ok()?
+            .flatten()
+            .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
+            .collect();
+        entries.sort_by_key(|entry| glib::FilenameCollationKey::from(entry.file_name().to_string_lossy()));
+        let menu = gio::Menu::new();
+        for entry in entries {
+            let path = entry.path();
+            let name = glib::filename_display_name(entry.file_name());
+            if path.is_dir() {
+                if let Some(submenu) = folder_menu(&path) {
+                    menu.append_submenu(Some(&name), &submenu);
+                }
+                continue;
+            }
+            let label = files::split_name(&name).0.to_owned();
+            let item = gio::MenuItem::new(Some(&label), None);
+            let uri = gio::File::for_path(&path).uri();
+            item.set_action_and_target_value(Some("win.new-from-template"), Some(&uri.to_variant()));
+            menu.append_item(&item);
+        }
+        (menu.n_items() > 0).then_some(menu)
+    }
+    folder_menu(&folder)
+}
+
 fn count(n: u32, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
@@ -1655,6 +1776,11 @@ fn main_menu() -> gtk::MenuButton {
     ));
     menu.append_section(None, &windows);
     menu.append_section(None, &view_options());
+    let zoom = gio::Menu::new();
+    zoom.append_item(&menu_item("Zoom In", "win.zoom-in", Some("<Control>plus")));
+    zoom.append_item(&menu_item("Zoom Out", "win.zoom-out", Some("<Control>minus")));
+    zoom.append_item(&menu_item("Reset Size", "win.zoom-reset", Some("<Control>0")));
+    menu.append_section(None, &zoom);
     gtk::MenuButton::builder()
         .icon_name("open-menu-symbolic")
         .menu_model(&menu)
@@ -1698,8 +1824,3 @@ fn draw_pie(area: &gtk::DrawingArea, cr: &gtk::cairo::Context, width: i32, heigh
     cr.close_path();
     let _ = cr.fill();
 }
-    let zoom = gio::Menu::new();
-    zoom.append_item(&menu_item("Zoom In", "win.zoom-in", Some("<Control>plus")));
-    zoom.append_item(&menu_item("Zoom Out", "win.zoom-out", Some("<Control>minus")));
-    zoom.append_item(&menu_item("Reset Size", "win.zoom-reset", Some("<Control>0")));
-    menu.append_section(None, &zoom);
