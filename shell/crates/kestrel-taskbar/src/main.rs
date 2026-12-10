@@ -13,7 +13,7 @@ use gtk::{
     Application, ApplicationWindow, ArrowType, Box as GBox, CenterBox, MenuButton, Orientation,
     Popover, Widget, gdk, glib,
 };
-use gtk4_layer_shell::{Edge, Layer, LayerShell};
+use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use kestrel_style::{TASKBAR_MARGIN, TASKBAR_WINDOW_GAP};
 
 use windows::Windows;
@@ -76,10 +76,14 @@ pub(crate) fn icon_button(icon: &str) -> MenuButton {
     button
 }
 
-/// Opens the popover from the top of the taskbar rather than from its button, so every
-/// popover keeps the same gap to the bar whatever the button's size.
-pub(crate) fn open_above_bar(popover: &impl IsA<Popover>) {
-    popover.upcast_ref::<Popover>().connect_show(|popover| {
+/// Sets up a popover of the taskbar. It opens from the top of the bar rather than from its
+/// button, so every popover keeps the same gap to the bar whatever the button's size. And
+/// the taskbar, which otherwise leaves the keyboard to the apps, takes it while the popover
+/// shows, so Escape closes it.
+pub(crate) fn bar_popover(popover: &impl IsA<Popover>) {
+    let popover = popover.upcast_ref::<Popover>();
+    popover.connect_show(|popover| {
+        set_keyboard(popover, KeyboardMode::Exclusive);
         let Some(button) = popover.parent() else {
             return;
         };
@@ -94,6 +98,13 @@ pub(crate) fn open_above_bar(popover: &impl IsA<Popover>) {
             )));
         }
     });
+    popover.connect_closed(|popover| set_keyboard(popover, KeyboardMode::None));
+}
+
+fn set_keyboard(popover: &Popover, mode: KeyboardMode) {
+    if let Some(taskbar) = popover.root().and_downcast::<gtk::Window>() {
+        taskbar.set_keyboard_mode(mode);
+    }
 }
 
 /// Runs a command and returns its stdout, or None if it failed.

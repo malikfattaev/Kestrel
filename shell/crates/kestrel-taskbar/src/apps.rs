@@ -238,7 +238,7 @@ impl Apps {
         menu.set_parent(&button);
         menu.set_has_arrow(false);
         menu.set_position(PositionType::Top);
-        crate::open_above_bar(&menu);
+        crate::bar_popover(&menu);
 
         let secondary = GestureClick::builder()
             .button(gdk::BUTTON_SECONDARY)

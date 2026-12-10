@@ -56,7 +56,7 @@ pub fn widget() -> gtk::MenuButton {
     content.append(&row);
     content.append(&unavailable);
     let popover = Popover::builder().child(&content).has_arrow(false).build();
-    crate::open_above_bar(&popover);
+    crate::bar_popover(&popover);
     button.set_popover(Some(&popover));
 
     // Ignore slider signals while we update it from the system.

@@ -22,7 +22,7 @@ pub fn widget() -> MenuButton {
         .has_arrow(false)
         .build();
     popover.add_css_class("calendar-popover");
-    crate::open_above_bar(&popover);
+    crate::bar_popover(&popover);
 
     let button = MenuButton::builder()
         .child(&content)
