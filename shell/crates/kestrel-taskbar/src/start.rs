@@ -1,10 +1,11 @@
 //! The start button at the left end of the taskbar. It opens and closes the start menu,
-//! which kestrel-launcher shows, and stays lit while the menu is open.
+//! which kestrel-launcher shows, and stays lit while the menu is open. A click anywhere
+//! else on the taskbar closes the menu too.
 
 use std::cell::RefCell;
 
 use gtk::prelude::*;
-use gtk::{Button, Image, gio, glib};
+use gtk::{ApplicationWindow, Button, GestureClick, Image, PickFlags, PropagationPhase, gio, glib};
 
 const ICON: &str = "kestrel-start";
 const ICON_SIZE: i32 = 24;
@@ -15,7 +16,7 @@ const ACTIONS_INTERFACE: &str = "org.gtk.Actions";
 /// Its action that shows or hides the start menu; its state tells whether it shows.
 const START_MENU: &str = "start-menu";
 
-pub fn button() -> Button {
+pub fn button(taskbar: &ApplicationWindow) -> Button {
     let icon = Image::from_icon_name(ICON);
     icon.set_pixel_size(ICON_SIZE);
     let button = Button::builder().child(&icon).tooltip_text("Start").build();
@@ -62,5 +63,26 @@ pub fn button() -> Button {
 
     let launcher = gio::DBusActionGroup::get(&bus, Some(LAUNCHER), LAUNCHER_PATH);
     button.connect_clicked(move |_| launcher.activate_action(START_MENU, None));
+
+    // The menu keeps the keyboard, so it would stay over an app opened from the taskbar.
+    let elsewhere = GestureClick::builder()
+        .button(0)
+        .propagation_phase(PropagationPhase::Capture)
+        .build();
+    elsewhere.connect_pressed(glib::clone!(
+        #[weak]
+        taskbar,
+        #[weak]
+        button,
+        move |_, _, x, y| {
+            let on_button = taskbar
+                .pick(x, y, PickFlags::DEFAULT)
+                .is_some_and(|widget| widget == button || widget.is_ancestor(&button));
+            if button.has_css_class("open") && !on_button {
+                button.emit_clicked();
+            }
+        }
+    ));
+    taskbar.add_controller(elsewhere);
     button
 }

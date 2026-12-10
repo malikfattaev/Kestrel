@@ -1,6 +1,6 @@
 [package]
 name = "kestrel-launcher"
-description = "Kestrel launcher: find and open apps from a search bar"
+description = "Kestrel launcher: the start menu and the app search bar"
 version.workspace = true
 edition.workspace = true
 
