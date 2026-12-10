@@ -173,6 +173,13 @@ menubutton.tray-button image {
   letter-spacing: 0.5px;
 }
 
+/* Controls in the tray's popovers take the shell's accent. */
+.tray popover switch:checked,
+.tray popover button.suggested-action {
+  background: @kestrel_accent;
+  color: @kestrel_on_accent;
+}
+
 .keyboard-popover > contents {
   padding: 6px;
 }
