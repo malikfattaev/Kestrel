@@ -19,12 +19,22 @@ fi
 config="${XDG_RUNTIME_DIR:?}/kestrel-wayfire.ini"
 cp /etc/kestrel/wayfire.ini "$config"
 
-# A host that draws the pointer itself (the Kestrel Mac VM) asks for the guest cursor
-# to be hidden, otherwise two pointers show. Wayfire takes its theme from its config.
-if [ -e /run/kestrel/host-cursor ]; then
-  export XCURSOR_THEME=kestrel-hidden
-  printf '\n[input]\ncursor_theme = kestrel-hidden\n' >>"$config"
-fi
+# The keyboard layouts and their options. gsettings prints a list as ['us', 'ru'], and
+# Wayfire takes us,ru.
+keyboard() {
+  gsettings get org.kestrel.keyboard "$1" | sed "s/^@as //; s/[][' ]//g"
+}
+{
+  printf '\n[input]\n'
+  printf 'xkb_layout = %s\n' "$(keyboard layouts)"
+  printf 'xkb_options = %s\n' "$(keyboard options)"
+  # A host that draws the pointer itself (the Kestrel Mac VM) asks for the guest cursor
+  # to be hidden, otherwise two pointers show. Wayfire takes its theme from its config.
+  if [ -e /run/kestrel/host-cursor ]; then
+    export XCURSOR_THEME=kestrel-hidden
+    printf 'cursor_theme = kestrel-hidden\n'
+  fi
+} >>"$config"
 wayfire -c "$config"
 # Takes the Kestrel session target and the session's services down with it. The portals
 # hold the graphical session target up themselves, so it has to be stopped by name, or

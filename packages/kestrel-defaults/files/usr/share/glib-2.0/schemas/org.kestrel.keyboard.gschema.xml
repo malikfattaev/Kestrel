@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.kestrel.keyboard" path="/org/kestrel/keyboard/">
+    <key name="layouts" type="as">
+      <default>['us']</default>
+      <summary>Keyboard layouts</summary>
+      <description>The layouts to type in, by their xkeyboard-config names, in order: the first is the one a session starts with. A variant goes in brackets, as in 'ru(phonetic)'. Takes effect at the next login.</description>
+    </key>
+    <key name="options" type="as">
+      <default>['grp:win_space_toggle']</default>
+      <summary>Keyboard options</summary>
+      <description>xkeyboard-config options, such as the shortcut that switches layouts: Super+Space by default. Takes effect at the next login.</description>
+    </key>
+  </schema>
+</schemalist>
