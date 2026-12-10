@@ -1,0 +1,1672 @@
+//! A Nest window: the sidebar, a header with history buttons, the path bar and search,
+//! the folder or the apps, and a status line. It turns what the user asks for into file
+//! operations and shows how they went.
+
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
+use std::time::Duration;
+
+use adw::prelude::*;
+use gtk::{gdk, gio, glib};
+
+use crate::apps::Apps;
+use crate::files;
+use crate::ops::{self, Job, Outcome, Undo};
+use crate::pathbar::{self, PathBar};
+use crate::places::{self, Location};
+use crate::sidebar::{self, Sidebar};
+use crate::view::View;
+use crate::{clipboard, dialogs, properties};
+
+const SCHEMA: &str = "org.kestrel.Nest";
+/// How often the progress of operations refreshes.
+const PROGRESS_TICK: Duration = Duration::from_millis(100);
+/// Keys that act on the items, only while the items have focus, so typing in a field
+/// never trashes a file.
+const ITEM_KEYS: [(&str, &str); 15] = [
+    ("Delete", "win.trash"),
+    ("KP_Delete", "win.trash"),
+    ("<Shift>Delete", "win.delete"),
+    ("<Shift>KP_Delete", "win.delete"),
+    ("F2", "win.rename"),
+    ("<Control>c", "win.copy"),
+    ("<Control>x", "win.cut"),
+    ("<Control>v", "win.paste"),
+    ("<Control>d", "win.duplicate"),
+    ("<Control>z", "win.undo"),
+    ("<Alt>Return", "win.properties"),
+    ("<Control>i", "win.properties"),
+    ("<Control>Return", "win.open-new-window"),
+    ("<Control>o", "win.open"),
+    ("Escape", "win.stop-search"),
+];
+
+pub struct Window {
+    pub window: adw::ApplicationWindow,
+    settings: gio::Settings,
+    toasts: adw::ToastOverlay,
+    sidebar: Rc<Sidebar>,
+    path: Rc<PathBar>,
+    view: Rc<View>,
+    apps: Rc<Apps>,
+    content: gtk::Stack,
+    search: gtk::SearchEntry,
+    status: gtk::Label,
+    space: gtk::Label,
+    banner: adw::Banner,
+    progress: gtk::MenuButton,
+    progress_list: gtk::Box,
+    progress_rows: RefCell<Vec<(Rc<ops::Task>, gtk::ProgressBar, gtk::Label)>>,
+    pie: gtk::DrawingArea,
+    location: RefCell<Location>,
+    back: RefCell<Vec<Location>>,
+    forward: RefCell<Vec<Location>>,
+    folder_monitor: RefCell<Option<gio::FileMonitor>>,
+    can_write: Cell<bool>,
+    ticking: Cell<bool>,
+}
+
+/// Opens a window showing a folder.
+pub fn open_folder(app: &adw::Application, folder: &gio::File) -> Rc<Window> {
+    let window = Window::new(app);
+    window.show(Location::Folder(folder.clone()));
+    window.window.present();
+    window
+}
+
+/// Opens a window for each folder.
+pub fn open_folders(app: &adw::Application, folders: &[gio::File], startup: &str) {
+    for folder in folders {
+        let window = Window::new(app);
+        window.show(Location::Folder(folder.clone()));
+        present(&window, startup);
+    }
+}
+
+/// Shows files in their folders, selected; a folder given alone opens.
+pub fn reveal(app: &adw::Application, items: &[gio::File], startup: &str) {
+    let mut groups: Vec<(gio::File, Vec<gio::File>)> = Vec::new();
+    for item in items {
+        let Some(parent) = item.parent() else {
+            open_folders(app, std::slice::from_ref(item), startup);
+            continue;
+        };
+        match groups.iter_mut().find(|(folder, _)| folder.equal(&parent)) {
+            Some((_, files)) => files.push(item.clone()),
+            None => groups.push((parent, vec![item.clone()])),
+        }
+    }
+    for (folder, files) in groups {
+        let window = Window::new(app);
+        window.show(Location::Folder(folder));
+        window.view.select_files(files);
+        present(&window, startup);
+    }
+}
+
+/// Files given on the command line or by another app: folders open, files show selected.
+pub fn open_paths(app: &adw::Application, files: Vec<gio::File>) {
+    let app = app.clone();
+    // Nest stays up while it finds out what the files are.
+    let hold = app.hold();
+    glib::spawn_future_local(async move {
+        let _hold = hold;
+        let mut folders = Vec::new();
+        let mut items = Vec::new();
+        for file in files {
+            let kind = file
+                .query_info_future(
+                    "standard::type",
+                    gio::FileQueryInfoFlags::NONE,
+                    glib::Priority::DEFAULT,
+                )
+                .await
+                .map(|info| info.file_type());
+            match kind {
+                Ok(gio::FileType::Directory | gio::FileType::Mountable) | Err(_) => {
+                    folders.push(file)
+                }
+                Ok(_) => items.push(file),
+            }
+        }
+        open_folders(&app, &folders, "");
+        if !items.is_empty() {
+            reveal(&app, &items, "");
+        }
+    });
+}
+
+pub fn show_properties(app: &adw::Application, files: &[gio::File], startup: &str) {
+    reveal(app, files, startup);
+    if let Some(window) = app.active_window() {
+        let action = window
+            .downcast_ref::<adw::ApplicationWindow>()
+            .and_then(|w| w.lookup_action("properties"));
+        // The items are selected once listed; their properties follow.
+        glib::timeout_add_local_once(Duration::from_millis(300), move || {
+            if let Some(action) = action {
+                action.activate(None);
+            }
+        });
+    }
+}
+
+fn present(window: &Window, startup: &str) {
+    if !startup.is_empty() {
+        window.window.set_startup_id(startup);
+    }
+    window.window.present();
+}
+
+impl Window {
+    pub fn new(app: &adw::Application) -> Rc<Self> {
+        let settings = gio::Settings::new(SCHEMA);
+        let window = adw::ApplicationWindow::builder()
+            .application(app)
+            .default_width(settings.int("window-width"))
+            .default_height(settings.int("window-height"))
+            .maximized(settings.boolean("window-maximized"))
+            .width_request(360)
+            .height_request(300)
+            .build();
+        window.add_css_class("nest");
+
+        let this = Rc::new_cyclic(|this: &Weak<Self>| {
+            let sidebar = Sidebar::new(this.clone());
+            let path = PathBar::new(this.clone());
+            let view = View::new(this.clone(), &settings);
+            let apps = Apps::new(this.clone());
+            let search = gtk::SearchEntry::builder()
+                .placeholder_text("Search")
+                .width_chars(16)
+                .max_width_chars(22)
+                .build();
+            let status = gtk::Label::builder().xalign(0.0).hexpand(true).build();
+            let space = gtk::Label::new(None);
+            let pie = gtk::DrawingArea::builder()
+                .content_width(16)
+                .content_height(16)
+                .build();
+            let progress_list = gtk::Box::new(gtk::Orientation::Vertical, 12);
+            progress_list.add_css_class("tasks");
+            let progress = gtk::MenuButton::builder()
+                .child(&pie)
+                .popover(&gtk::Popover::builder().child(&progress_list).build())
+                .visible(false)
+                .build();
+            let banner = adw::Banner::builder()
+                .title("Items in the Trash can be restored until it is emptied")
+                .button_label("Empty Trash")
+                .action_name("win.empty-trash")
+                .build();
+            let content = gtk::Stack::new();
+            content.add_named(&view.widget, Some("files"));
+            content.add_named(&apps.widget, Some("apps"));
+            Self {
+                window,
+                settings,
+                toasts: adw::ToastOverlay::new(),
+                sidebar,
+                path,
+                view,
+                apps,
+                content,
+                search,
+                status,
+                space,
+                banner,
+                progress,
+                progress_list,
+                progress_rows: RefCell::default(),
+                pie,
+                location: RefCell::new(Location::Folder(places::home())),
+                back: RefCell::default(),
+                forward: RefCell::default(),
+                folder_monitor: RefCell::default(),
+                can_write: Cell::new(false),
+                ticking: Cell::new(false),
+            }
+        });
+        this.build();
+        this.add_actions();
+        this.view.connect(&this.settings);
+        this.apps.connect();
+        this.connect();
+        this
+    }
+
+    fn build(&self) {
+        // The sidebar, with the window controls on top as in Finder.
+        let sidebar_header = adw::HeaderBar::builder()
+            .show_end_title_buttons(false)
+            .show_title(false)
+            .build();
+        let sidebar_view = adw::ToolbarView::new();
+        sidebar_view.add_top_bar(&sidebar_header);
+        sidebar_view.set_content(Some(&self.sidebar.widget));
+
+        let back = icon_button("go-previous-symbolic", "win.back");
+        let forward = icon_button("go-next-symbolic", "win.forward");
+        let history = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        history.add_css_class("linked");
+        history.append(&back);
+        history.append(&forward);
+        let show_sidebar = gtk::ToggleButton::builder()
+            .icon_name("sidebar-show-symbolic")
+            .visible(false)
+            .build();
+
+        let grid = gtk::ToggleButton::builder()
+            .icon_name("view-grid-symbolic")
+            .action_name("win.view")
+            .action_target(&"grid".to_variant())
+            .build();
+        let list = gtk::ToggleButton::builder()
+            .icon_name("view-list-symbolic")
+            .action_name("win.view")
+            .action_target(&"list".to_variant())
+            .build();
+        let views = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        views.add_css_class("linked");
+        views.append(&grid);
+        views.append(&list);
+
+        let header = adw::HeaderBar::builder()
+            .show_start_title_buttons(false)
+            .title_widget(&self.path.widget)
+            .build();
+        header.pack_start(&show_sidebar);
+        header.pack_start(&history);
+        header.pack_end(&main_menu());
+        header.pack_end(&self.search);
+        header.pack_end(&views);
+        header.pack_end(&self.progress);
+
+        let status_bar = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        status_bar.add_css_class("statusbar");
+        status_bar.append(&self.status);
+        status_bar.append(&self.space);
+
+        let content_view = adw::ToolbarView::new();
+        content_view.add_top_bar(&header);
+        content_view.add_top_bar(&self.banner);
+        content_view.set_content(Some(&self.content));
+        content_view.add_bottom_bar(&status_bar);
+
+        let split = adw::OverlaySplitView::builder()
+            .sidebar(&sidebar_view)
+            .content(&content_view)
+            .min_sidebar_width(180.0)
+            .max_sidebar_width(230.0)
+            .build();
+        // Narrow windows tuck the sidebar away.
+        split
+            .bind_property("collapsed", &show_sidebar, "visible")
+            .sync_create()
+            .build();
+        split
+            .bind_property("collapsed", &header, "show-start-title-buttons")
+            .sync_create()
+            .build();
+        split
+            .bind_property("show-sidebar", &show_sidebar, "active")
+            .sync_create()
+            .bidirectional()
+            .build();
+        let breakpoint = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+            adw::BreakpointConditionLengthType::MaxWidth,
+            620.0,
+            adw::LengthUnit::Sp,
+        ));
+        breakpoint.add_setter(&split, "collapsed", Some(&true.to_value()));
+        self.window.add_breakpoint(breakpoint);
+
+        self.toasts.set_child(Some(&split));
+        self.window.set_content(Some(&self.toasts));
+
+        let shortcuts = gtk::ShortcutController::new();
+        for (keys, action) in ITEM_KEYS {
+            shortcuts.add_shortcut(gtk::Shortcut::new(
+                gtk::ShortcutTrigger::parse_string(keys),
+                Some(gtk::NamedAction::new(action)),
+            ));
+        }
+        self.view.widget.add_controller(shortcuts);
+
+        self.pie.set_draw_func(draw_pie);
+    }
+
+    fn connect(self: &Rc<Self>) {
+        // The search field takes typing from anywhere in the window.
+        self.search.set_key_capture_widget(Some(&self.window));
+        let weak = Rc::downgrade(self);
+        self.search.connect_search_changed(move |search| {
+            if let Some(window) = weak.upgrade() {
+                match &*window.location.borrow() {
+                    Location::Applications => window.apps.search(&search.text()),
+                    Location::Folder(_) => window.view.search(&search.text()),
+                }
+                window.update_status();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.search.connect_stop_search(move |search| {
+            search.set_text("");
+            if let Some(window) = weak.upgrade() {
+                window.focus_items();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.search.connect_activate(move |_| {
+            if let Some(window) = weak.upgrade() {
+                window.focus_items();
+            }
+        });
+
+        // Mouse back and forward buttons.
+        let buttons = gtk::GestureClick::builder().button(0).build();
+        buttons.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(self);
+        buttons.connect_pressed(move |gesture, _, _, _| {
+            let Some(window) = weak.upgrade() else {
+                return;
+            };
+            match gesture.current_button() {
+                8 => window.go_back(),
+                9 => window.go_forward(),
+                _ => return,
+            }
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+        });
+        self.window.add_controller(buttons);
+
+        let weak = Rc::downgrade(self);
+        let clipboard = self.window.clipboard();
+        clipboard.connect_changed(move |_| {
+            if let Some(window) = weak.upgrade() {
+                window.selection_changed();
+            }
+        });
+
+        let weak = Rc::downgrade(self);
+        ops::tasks().connect_changed(move || {
+            let Some(window) = weak.upgrade() else {
+                return false;
+            };
+            window.tasks_changed();
+            true
+        });
+
+        // The window keeps itself alive until closed.
+        let strong = RefCell::new(Some(Rc::clone(self)));
+        self.window.connect_close_request(move |_| {
+            if let Some(window) = strong.take() {
+                window.save_state();
+                window.view.close();
+                window.sidebar.close();
+                if let Some(monitor) = window.folder_monitor.take() {
+                    monitor.cancel();
+                }
+            }
+            glib::Propagation::Proceed
+        });
+    }
+
+    fn save_state(&self) {
+        let maximized = self.window.is_maximized();
+        let _ = self.settings.set_boolean("window-maximized", maximized);
+        if !maximized {
+            let (width, height) = self.window.default_size();
+            let _ = self.settings.set_int("window-width", width);
+            let _ = self.settings.set_int("window-height", height);
+        }
+    }
+
+    pub fn view(&self) -> Rc<View> {
+        Rc::clone(&self.view)
+    }
+
+    pub fn location(&self) -> Location {
+        self.location.borrow().clone()
+    }
+
+    pub fn search_text(&self) -> String {
+        self.search.text().into()
+    }
+
+    fn focus_items(&self) {
+        match &*self.location.borrow() {
+            Location::Applications => self.apps.focus(),
+            Location::Folder(_) => self.view.focus(),
+        }
+    }
+
+    // Navigation.
+
+    pub fn go(self: &Rc<Self>, location: Location) {
+        if *self.location.borrow() == location {
+            self.search.set_text("");
+            return;
+        }
+        let previous = self.location.replace(location.clone());
+        self.back.borrow_mut().push(previous.clone());
+        self.forward.borrow_mut().clear();
+        self.location.replace(previous);
+        self.show(location);
+    }
+
+    fn go_back(self: &Rc<Self>) {
+        let Some(location) = self.back.borrow_mut().pop() else {
+            return;
+        };
+        let left = self.location();
+        self.forward.borrow_mut().push(left.clone());
+        self.show(location);
+        self.select_child(&left);
+    }
+
+    fn go_forward(self: &Rc<Self>) {
+        let Some(location) = self.forward.borrow_mut().pop() else {
+            return;
+        };
+        self.back.borrow_mut().push(self.location());
+        self.show(location);
+    }
+
+    fn go_up(self: &Rc<Self>) {
+        let Some(folder) = self.location().folder().cloned() else {
+            return;
+        };
+        if let Some(parent) = folder.parent() {
+            self.go(Location::Folder(parent));
+            self.select_child(&Location::Folder(folder));
+        }
+    }
+
+    /// After going up or back, selects the folder the window came from.
+    fn select_child(&self, left: &Location) {
+        if let (Some(left), Some(shown)) = (left.folder(), self.location().folder().cloned())
+            && left.parent().is_some_and(|parent| parent.equal(&shown))
+        {
+            self.view.select_files(vec![left.clone()]);
+        }
+    }
+
+    /// Shows a place without touching the history.
+    fn show(self: &Rc<Self>, location: Location) {
+        self.location.replace(location.clone());
+        if !self.search.text().is_empty() {
+            self.search.set_text("");
+        }
+        self.window.set_title(Some(&location.title()));
+        self.sidebar.select(&location);
+        self.path.set_location(&location);
+        if let Some(monitor) = self.folder_monitor.take() {
+            monitor.cancel();
+        }
+        match &location {
+            Location::Applications => {
+                self.content.set_visible_child_name("apps");
+                self.apps.search("");
+                self.space.set_text("");
+                self.can_write.set(false);
+            }
+            Location::Folder(folder) => {
+                self.content.set_visible_child_name("files");
+                self.view.show(folder);
+                self.watch(folder);
+                self.check_folder(folder);
+            }
+        }
+        self.trash_changed();
+        self.update_history();
+        self.update_status();
+        self.focus_items();
+    }
+
+    /// Leaves a folder that is deleted or unmounted for the nearest one still there.
+    fn watch(self: &Rc<Self>, folder: &gio::File) {
+        let Ok(monitor) =
+            folder.monitor(gio::FileMonitorFlags::WATCH_MOUNTS, gio::Cancellable::NONE)
+        else {
+            return;
+        };
+        let weak = Rc::downgrade(self);
+        monitor.connect_changed(move |_, file, _, event| {
+            let gone = matches!(
+                event,
+                gio::FileMonitorEvent::Deleted
+                    | gio::FileMonitorEvent::Unmounted
+                    | gio::FileMonitorEvent::MovedOut
+            );
+            let Some(window) = weak.upgrade() else {
+                return;
+            };
+            let shown = window.location().folder().cloned();
+            if gone && shown.is_some_and(|shown| shown.equal(file)) {
+                let mut folder = file.clone();
+                while !folder.query_exists(gio::Cancellable::NONE) {
+                    match folder.parent() {
+                        Some(parent) => folder = parent,
+                        None => {
+                            folder = places::home();
+                            break;
+                        }
+                    }
+                }
+                window.go(Location::Folder(folder));
+            }
+        });
+        self.folder_monitor.replace(Some(monitor));
+    }
+
+    /// Whether files can be added to the folder, and how much room is left.
+    fn check_folder(self: &Rc<Self>, folder: &gio::File) {
+        self.can_write.set(false);
+        self.space.set_text("");
+        let weak = Rc::downgrade(self);
+        let folder = folder.clone();
+        glib::spawn_future_local(async move {
+            let writable = folder
+                .query_info_future(
+                    "access::can-write",
+                    gio::FileQueryInfoFlags::NONE,
+                    glib::Priority::DEFAULT,
+                )
+                .await
+                .is_ok_and(|info| info.boolean("access::can-write"));
+            let free = if places::in_trash(&folder) {
+                None
+            } else {
+                folder
+                    .query_filesystem_info_future("filesystem::free", glib::Priority::LOW)
+                    .await
+                    .ok()
+                    .filter(|info| info.has_attribute("filesystem::free"))
+                    .map(|info| info.attribute_uint64("filesystem::free"))
+            };
+            let Some(window) = weak.upgrade() else {
+                return;
+            };
+            if window
+                .location()
+                .folder()
+                .is_some_and(|shown| shown.equal(&folder))
+            {
+                window.can_write.set(writable && !places::in_trash(&folder));
+                window.space.set_text(
+                    &free
+                        .map(|free| format!("{} available", glib::format_size(free)))
+                        .unwrap_or_default(),
+                );
+            }
+        });
+    }
+
+    fn update_history(&self) {
+        let enable = |name: &str, on: bool| {
+            if let Some(action) = self
+                .window
+                .lookup_action(name)
+                .and_downcast::<gio::SimpleAction>()
+            {
+                action.set_enabled(on);
+            }
+        };
+        enable("back", !self.back.borrow().is_empty());
+        enable("forward", !self.forward.borrow().is_empty());
+        enable(
+            "up",
+            self.location()
+                .folder()
+                .is_some_and(|folder| folder.parent().is_some() && !places::is_trash(folder)),
+        );
+    }
+
+    /// Goes to a typed path or address: a folder opens, a file shows selected.
+    pub fn go_to_text(self: &Rc<Self>, text: &str) {
+        let Some(file) = pathbar::parse(text, self.location().folder()) else {
+            self.path.reject();
+            return;
+        };
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let info = file
+                .query_info_future(
+                    "standard::type",
+                    gio::FileQueryInfoFlags::NONE,
+                    glib::Priority::DEFAULT,
+                )
+                .await;
+            let Some(window) = weak.upgrade() else {
+                return;
+            };
+            match info {
+                Ok(info) if files::is_folder(&info) => window.go(Location::Folder(file)),
+                Ok(_) => {
+                    if let Some(parent) = file.parent() {
+                        window.go(Location::Folder(parent));
+                        window.view.select_files(vec![file]);
+                    }
+                }
+                Err(err) if err.matches(gio::IOErrorEnum::NotMounted) => {
+                    window.go(Location::Folder(file.clone()));
+                }
+                Err(_) => window.path.reject(),
+            }
+        });
+    }
+
+    // Drives.
+
+    fn mount_operation(&self) -> gio::MountOperation {
+        gtk::MountOperation::new(Some(&self.window)).upcast()
+    }
+
+    /// Mounts the drive or share a folder is on, then shows the folder.
+    pub fn mount(self: &Rc<Self>, folder: &gio::File) {
+        let weak = Rc::downgrade(self);
+        let target = folder.clone();
+        folder.mount_enclosing_volume(
+            gio::MountMountFlags::NONE,
+            Some(&self.mount_operation()),
+            gio::Cancellable::NONE,
+            move |result| {
+                let Some(window) = weak.upgrade() else {
+                    return;
+                };
+                match result {
+                    Ok(()) => window.view.show(&target),
+                    Err(err) if err.matches(gio::IOErrorEnum::FailedHandled) => window.go_back(),
+                    Err(err) => window.toast(&format!("Couldn't connect: {}", err.message())),
+                }
+            },
+        );
+    }
+
+    pub fn mount_volume(self: &Rc<Self>, volume: &gio::Volume) {
+        let weak = Rc::downgrade(self);
+        let mounted = volume.clone();
+        volume.mount(
+            gio::MountMountFlags::NONE,
+            Some(&self.mount_operation()),
+            gio::Cancellable::NONE,
+            move |result| {
+                let Some(window) = weak.upgrade() else {
+                    return;
+                };
+                match (result, mounted.get_mount()) {
+                    (Ok(()), Some(mount)) => window.go(Location::Folder(mount.root())),
+                    (Err(err), _) if !err.matches(gio::IOErrorEnum::FailedHandled) => {
+                        window.toast(&format!(
+                            "Couldn't open “{}”: {}",
+                            mounted.name(),
+                            err.message()
+                        ));
+                    }
+                    _ => {}
+                }
+            },
+        );
+    }
+
+    pub fn eject(self: &Rc<Self>, mount: &gio::Mount) {
+        let root = mount.root();
+        if self
+            .location()
+            .folder()
+            .is_some_and(|folder| folder.equal(&root) || folder.has_prefix(&root))
+        {
+            self.go(Location::Folder(places::home()));
+        }
+        let weak = Rc::downgrade(self);
+        let name = mount.name();
+        let done = move |result: Result<(), glib::Error>| {
+            if let (Err(err), Some(window)) = (result, weak.upgrade())
+                && !err.matches(gio::IOErrorEnum::FailedHandled)
+            {
+                window.toast(&format!("Couldn't eject “{name}”: {}", err.message()));
+            }
+        };
+        let operation = self.mount_operation();
+        if mount.can_eject() {
+            mount.eject_with_operation(
+                gio::MountUnmountFlags::NONE,
+                Some(&operation),
+                gio::Cancellable::NONE,
+                done,
+            );
+        } else {
+            mount.unmount_with_operation(
+                gio::MountUnmountFlags::NONE,
+                Some(&operation),
+                gio::Cancellable::NONE,
+                done,
+            );
+        }
+    }
+
+    // What the window shows about itself.
+
+    pub fn update_status(&self) {
+        let text = match &*self.location.borrow() {
+            Location::Applications => count(self.apps.count(), "app", "apps"),
+            Location::Folder(_) if self.view.is_loading() && self.view.count() == 0 => {
+                "Loading…".into()
+            }
+            Location::Folder(_) => {
+                let selected = self.view.selection.selection().size();
+                if selected > 0 {
+                    format!("{selected} of {} selected", self.view.count())
+                } else {
+                    count(self.view.count(), "item", "items")
+                }
+            }
+        };
+        self.status.set_text(&text);
+        self.trash_changed();
+    }
+
+    pub fn selection_changed(&self) {
+        self.update_status();
+    }
+
+    /// Shows the Trash's banner while it has something in it.
+    pub fn trash_changed(&self) {
+        let in_trash = self.location().folder().is_some_and(places::is_trash);
+        self.banner
+            .set_revealed(in_trash && self.view.count() > 0 && !self.view.is_searching());
+    }
+
+    pub fn toast(&self, title: &str) {
+        self.toasts.add_toast(adw::Toast::new(title));
+    }
+
+    fn tasks_changed(self: &Rc<Self>) {
+        let tasks = ops::tasks().shown();
+        self.progress.set_visible(!tasks.is_empty());
+        while let Some(child) = self.progress_list.first_child() {
+            self.progress_list.remove(&child);
+        }
+        let mut rows = Vec::new();
+        for task in tasks {
+            let title = gtk::Label::builder()
+                .label(&task.title)
+                .xalign(0.0)
+                .ellipsize(gtk::pango::EllipsizeMode::Middle)
+                .max_width_chars(36)
+                .build();
+            let detail = gtk::Label::builder().xalign(0.0).build();
+            detail.add_css_class("dim-label");
+            detail.add_css_class("caption");
+            let bar = gtk::ProgressBar::new();
+            let text = gtk::Box::new(gtk::Orientation::Vertical, 4);
+            text.set_hexpand(true);
+            text.append(&title);
+            text.append(&bar);
+            text.append(&detail);
+            let cancel = gtk::Button::from_icon_name("process-stop-symbolic");
+            cancel.add_css_class("flat");
+            cancel.add_css_class("circular");
+            cancel.set_valign(gtk::Align::Center);
+            let stopped = Rc::clone(&task);
+            cancel.connect_clicked(move |button| {
+                stopped.cancel();
+                button.set_sensitive(false);
+            });
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+            row.append(&text);
+            row.append(&cancel);
+            self.progress_list.append(&row);
+            rows.push((task, bar, detail));
+        }
+        let running = !rows.is_empty();
+        self.progress_rows.replace(rows);
+        self.refresh_progress();
+        if running && !self.ticking.replace(true) {
+            let weak = Rc::downgrade(self);
+            glib::timeout_add_local(PROGRESS_TICK, move || {
+                let Some(window) = weak.upgrade() else {
+                    return glib::ControlFlow::Break;
+                };
+                if window.progress_rows.borrow().is_empty() {
+                    window.ticking.set(false);
+                    return glib::ControlFlow::Break;
+                }
+                window.refresh_progress();
+                glib::ControlFlow::Continue
+            });
+        }
+    }
+
+    fn refresh_progress(&self) {
+        for (task, bar, detail) in self.progress_rows.borrow().iter() {
+            match task.fraction.get() {
+                Some(fraction) => bar.set_fraction(fraction),
+                None => bar.pulse(),
+            }
+            detail.set_text(&task.detail.borrow());
+        }
+        self.pie.queue_draw();
+    }
+
+    // Opening.
+
+    /// Opens items: folders in this window (or new ones), files in their apps.
+    pub fn open(self: &Rc<Self>, items: &[gio::FileInfo], new_window: bool) {
+        let folders: Vec<gio::File> = items
+            .iter()
+            .filter(|info| files::is_folder(info))
+            .filter_map(files::target)
+            .collect();
+        match folders.as_slice() {
+            [folder] if !new_window => self.go(Location::Folder(folder.clone())),
+            _ => {
+                if let Some(app) = self.application() {
+                    for folder in &folders {
+                        open_folder(&app, folder);
+                    }
+                }
+            }
+        }
+        for info in items.iter().filter(|info| !files::is_folder(info)) {
+            let Some(file) = files::file(info) else {
+                continue;
+            };
+            if places::in_trash(&file) {
+                self.toast(&format!(
+                    "Restore “{}” from the Trash to open it",
+                    info.display_name()
+                ));
+                continue;
+            }
+            let content_type = files::content_type(info).unwrap_or_default();
+            if files::is_archive(&content_type)
+                && gio::AppInfo::default_for_type(&content_type, false).is_none()
+            {
+                self.extract(vec![file]);
+                continue;
+            }
+            self.launch_file(&file, false);
+        }
+    }
+
+    fn launch_file(self: &Rc<Self>, file: &gio::File, always_ask: bool) {
+        let launcher = gtk::FileLauncher::new(Some(file));
+        launcher.set_always_ask(always_ask);
+        let weak = Rc::downgrade(self);
+        let name = places::name(file);
+        launcher.launch(Some(&self.window), gio::Cancellable::NONE, move |result| {
+            if let (Err(err), Some(window)) = (result, weak.upgrade())
+                && !err.matches(gtk::DialogError::Dismissed)
+                && !err.matches(gtk::DialogError::Cancelled)
+            {
+                window.toast(&format!("Couldn't open “{name}”: {}", err.message()));
+            }
+        });
+    }
+
+    pub fn launch_app(&self, app: &gio::AppInfo) {
+        let context = gdk::Display::default().map(|display| display.app_launch_context());
+        if let Err(err) = app.launch(&[], context.as_ref()) {
+            self.toast(&format!(
+                "Couldn't open {}: {}",
+                app.display_name(),
+                err.message()
+            ));
+        }
+    }
+
+    fn application(&self) -> Option<adw::Application> {
+        self.window.application().and_downcast()
+    }
+
+    // File operations.
+
+    fn run(
+        self: &Rc<Self>,
+        job: Job,
+        keep_undo: bool,
+        done: impl FnOnce(&Rc<Self>, Outcome) + 'static,
+    ) {
+        let parent = self.window.downgrade();
+        let weak = Rc::downgrade(self);
+        ops::run(
+            job,
+            async move |conflict| {
+                dialogs::conflict(parent.upgrade().map(|w| w.upcast()), conflict).await
+            },
+            move |mut outcome| {
+                let undo = outcome.undo.take();
+                if keep_undo && undo.is_some() {
+                    ops::set_undo(undo);
+                }
+                let Some(window) = weak.upgrade() else {
+                    return;
+                };
+                if !outcome.errors.is_empty() {
+                    dialogs::errors(
+                        &window.window,
+                        "Some items couldn't be handled",
+                        &outcome.errors,
+                    );
+                }
+                done(&window, outcome);
+            },
+        );
+    }
+
+    /// Selects what an operation made, if the window shows where it is.
+    fn select_created(&self, outcome: &Outcome) {
+        let Some(folder) = self.location().folder().cloned() else {
+            return;
+        };
+        let here: Vec<gio::File> = outcome
+            .created
+            .iter()
+            .filter(|file| file.parent().is_some_and(|parent| parent.equal(&folder)))
+            .cloned()
+            .collect();
+        if !here.is_empty() {
+            self.view.select_files(here);
+        }
+    }
+
+    /// Moves or copies files into a folder, or to the Trash when dropped there.
+    pub fn transfer(self: &Rc<Self>, sources: Vec<gio::File>, folder: &gio::File, moving: bool) {
+        if places::in_trash(folder) {
+            if places::is_trash(folder) {
+                self.trash_files(sources);
+            }
+            return;
+        }
+        let job = if moving {
+            Job::Move {
+                sources,
+                folder: folder.clone(),
+            }
+        } else {
+            Job::Copy {
+                sources,
+                folder: folder.clone(),
+            }
+        };
+        self.run(job, true, |window, outcome| window.select_created(&outcome));
+    }
+
+    pub fn trash_files(self: &Rc<Self>, files: Vec<gio::File>) {
+        if files.is_empty() {
+            return;
+        }
+        if files.iter().any(places::in_trash) {
+            self.delete_files(files);
+            return;
+        }
+        let what = files::describe(&files);
+        self.run(Job::Trash(files), true, move |window, outcome| {
+            if !outcome.untrashable.is_empty() {
+                window.offer_delete(outcome.untrashable);
+            } else if ops::can_undo() && !outcome.cancelled && outcome.errors.is_empty() {
+                let toast = adw::Toast::builder()
+                    .title(format!("Moved {what} to the Trash"))
+                    .button_label("Undo")
+                    .action_name("win.undo")
+                    .build();
+                window.toasts.add_toast(toast);
+            }
+        });
+    }
+
+    fn offer_delete(self: &Rc<Self>, files: Vec<gio::File>) {
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let Some(window) = weak.upgrade() else {
+                return;
+            };
+            let heading = format!("Delete {} permanently?", files::describe(&files));
+            let body = "This drive has no Trash, so the items can't be moved to it. Deleting them can't be undone.";
+            if dialogs::confirm(&window.window, &heading, body, "Delete").await {
+                window.run(Job::Delete(files), false, |_, _| {});
+            }
+        });
+    }
+
+    fn delete_files(self: &Rc<Self>, files: Vec<gio::File>) {
+        if files.is_empty() {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let Some(window) = weak.upgrade() else {
+                return;
+            };
+            let heading = format!("Delete {} permanently?", files::describe(&files));
+            if dialogs::confirm(&window.window, &heading, "This can't be undone.", "Delete").await {
+                window.run(Job::Delete(files), false, |_, _| {});
+            }
+        });
+    }
+
+    fn empty_trash(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let Some(window) = weak.upgrade() else {
+                return;
+            };
+            let body = "All items in the Trash will be deleted permanently. This can't be undone.";
+            if dialogs::confirm(&window.window, "Empty the Trash?", body, "Empty Trash").await {
+                window.run(Job::EmptyTrash, false, |_, _| {});
+            }
+        });
+    }
+
+    fn extract(self: &Rc<Self>, archives: Vec<gio::File>) {
+        for archive in archives {
+            let Some(folder) = archive.parent() else {
+                continue;
+            };
+            self.run(Job::Extract { archive, folder }, true, |window, outcome| {
+                window.select_created(&outcome);
+            });
+        }
+    }
+
+    async fn paste(self: &Rc<Self>) {
+        let Some(folder) = self.location().folder().cloned() else {
+            return;
+        };
+        if !self.can_write.get() || self.view.is_searching() {
+            return;
+        }
+        let clipboard = self.window.clipboard();
+        let Some((files, cut)) = clipboard::get(&clipboard).await else {
+            return;
+        };
+        if cut {
+            clipboard.set_content(None::<&gdk::ContentProvider>).ok();
+        }
+        self.transfer(files, &folder, cut);
+    }
+
+    async fn new_item(self: &Rc<Self>, is_folder: bool) {
+        let Some(folder) = self.location().folder().cloned() else {
+            return;
+        };
+        if !self.can_write.get() {
+            return;
+        }
+        let (heading, initial) = if is_folder {
+            ("New Folder", "New Folder")
+        } else {
+            ("New Text File", "Untitled.txt")
+        };
+        let initial = ops::unique(&folder, initial, is_folder, "");
+        let initial = initial
+            .basename()
+            .map(|name| name.display().to_string())
+            .unwrap_or_default();
+        let name = dialogs::name(
+            &self.window,
+            heading,
+            "Create",
+            &folder,
+            &initial,
+            None,
+            is_folder,
+        )
+        .await;
+        self.view.focus();
+        let Some(name) = name else {
+            return;
+        };
+        let file = folder.child(&name);
+        let made = if is_folder {
+            file.make_directory_future(glib::Priority::DEFAULT).await
+        } else {
+            file.create_future(gio::FileCreateFlags::NONE, glib::Priority::DEFAULT)
+                .await
+                .map(|_| ())
+        };
+        match made {
+            Ok(()) => {
+                ops::set_undo(Some(Undo::Trash(vec![file.clone()])));
+                self.view.select_files(vec![file]);
+            }
+            Err(err) => self.toast(&format!("Couldn't create “{name}”: {}", err.message())),
+        }
+    }
+
+    async fn rename(self: &Rc<Self>) {
+        let selected = self.view.selected();
+        let [info] = selected.as_slice() else {
+            return;
+        };
+        let (Some(file), Some(folder)) = (
+            files::file(info),
+            files::file(info).and_then(|f| f.parent()),
+        ) else {
+            return;
+        };
+        let current = info
+            .attribute_string("standard::edit-name")
+            .unwrap_or_else(|| info.display_name());
+        let name = dialogs::name(
+            &self.window,
+            "Rename",
+            "Rename",
+            &folder,
+            &current,
+            Some(&current),
+            files::is_folder(info),
+        )
+        .await;
+        self.view.focus();
+        let Some(name) = name else {
+            return;
+        };
+        if name == current {
+            return;
+        }
+        match file
+            .set_display_name_future(&name, glib::Priority::DEFAULT)
+            .await
+        {
+            Ok(renamed) => {
+                ops::set_undo(Some(Undo::Rename {
+                    file: renamed.clone(),
+                    name: current.to_string(),
+                }));
+                self.view.select_files(vec![renamed]);
+            }
+            Err(err) => self.toast(&format!("Couldn't rename “{current}”: {}", err.message())),
+        }
+    }
+
+    async fn undo(self: &Rc<Self>) {
+        let Some(undo) = ops::take_undo() else {
+            return;
+        };
+        let select = |window: &Rc<Self>, outcome: Outcome| window.select_created(&outcome);
+        match undo {
+            Undo::Untrash(files) => self.run(Job::Untrash(files), false, select),
+            Undo::MoveBack(pairs) => self.run(Job::MoveBack(pairs), false, select),
+            Undo::Trash(files) => self.run(Job::Trash(files), false, |_, _| {}),
+            Undo::Rename { file, name } => {
+                match file
+                    .set_display_name_future(&name, glib::Priority::DEFAULT)
+                    .await
+                {
+                    Ok(renamed) => self.view.select_files(vec![renamed]),
+                    Err(err) => self.toast(&format!("Couldn't undo the rename: {}", err.message())),
+                }
+            }
+        }
+    }
+
+    // Menus.
+
+    /// What can be done with the selected items.
+    pub fn item_menu(&self) -> Option<gio::Menu> {
+        let infos = self.view.selected();
+        let first = infos.first()?;
+        let menu = gio::Menu::new();
+        let section = |items: &[(&str, &str, Option<&str>)]| {
+            let section = gio::Menu::new();
+            for (label, action, keys) in items {
+                section.append_item(&menu_item(label, action, *keys));
+            }
+            section
+        };
+        let in_trash = files::file(first).is_some_and(|file| places::in_trash(&file));
+        if in_trash {
+            menu.append_section(None, &section(&[("Restore", "win.restore", None)]));
+            menu.append_section(
+                None,
+                &section(&[("Delete Permanently…", "win.delete", Some("<Shift>Delete"))]),
+            );
+            return Some(menu);
+        }
+        let all_folders = infos.iter().all(files::is_folder);
+        let single = infos.len() == 1;
+
+        let open = gio::Menu::new();
+        open.append_item(&menu_item("Open", "win.open", None));
+        if all_folders {
+            open.append_item(&menu_item(
+                "Open in New Window",
+                "win.open-new-window",
+                Some("<Control>Return"),
+            ));
+        } else if single && let Some(content_type) = files::content_type(first) {
+            let with = gio::Menu::new();
+            for app in gio::AppInfo::recommended_for_type(&content_type) {
+                if let Some(id) = app.id() {
+                    let item = gio::MenuItem::new(Some(&app.display_name()), None);
+                    item.set_action_and_target_value(Some("win.open-with"), Some(&id.to_variant()));
+                    with.append_item(&item);
+                }
+            }
+            let other = gio::Menu::new();
+            other.append(Some("Other App…"), Some("win.open-with-other"));
+            with.append_section(None, &other);
+            open.append_submenu(Some("Open With"), &with);
+        }
+        if self.view.is_searching() {
+            open.append_item(&menu_item(
+                "Show in Enclosing Folder",
+                "win.open-location",
+                None,
+            ));
+        }
+        menu.append_section(None, &open);
+
+        let mut edit = vec![
+            ("Cut", "win.cut", Some("<Control>x")),
+            ("Copy", "win.copy", Some("<Control>c")),
+            ("Duplicate", "win.duplicate", Some("<Control>d")),
+        ];
+        if single {
+            edit.push(("Rename…", "win.rename", Some("F2")));
+        }
+        menu.append_section(None, &section(&edit));
+
+        let local = infos
+            .iter()
+            .filter_map(files::file)
+            .all(|file| file.path().is_some());
+        let mut more = Vec::new();
+        if local {
+            more.push(("Compress", "win.compress", None));
+        }
+        let archives = infos
+            .iter()
+            .all(|info| files::content_type(info).is_some_and(|ct| files::is_archive(&ct)));
+        if local && archives {
+            more.push(("Extract Here", "win.extract", None));
+        }
+        if single && all_folders {
+            more.push(("Add to Sidebar", "win.add-bookmark", None));
+        }
+        if !more.is_empty() {
+            menu.append_section(None, &section(&more));
+        }
+        menu.append_section(
+            None,
+            &section(&[("Move to Trash", "win.trash", Some("Delete"))]),
+        );
+        menu.append_section(
+            None,
+            &section(&[("Properties", "win.properties", Some("<Control>i"))]),
+        );
+        Some(menu)
+    }
+
+    /// What can be done in the folder itself.
+    pub fn background_menu(&self) -> Option<gio::Menu> {
+        let folder = self.location().folder().cloned()?;
+        let menu = gio::Menu::new();
+        if places::is_trash(&folder) {
+            if self.view.count() > 0 {
+                menu.append(Some("Empty Trash…"), Some("win.empty-trash"));
+            }
+            return (menu.n_items() > 0).then_some(menu);
+        }
+        if self.view.is_searching() {
+            menu.append_item(&menu_item(
+                "Select All",
+                "win.select-all",
+                Some("<Control>a"),
+            ));
+            return Some(menu);
+        }
+        if self.can_write.get() {
+            let new = gio::Menu::new();
+            new.append_item(&menu_item(
+                "New Folder",
+                "win.new-folder",
+                Some("<Control><Shift>n"),
+            ));
+            new.append(Some("New Text File"), Some("win.new-file"));
+            menu.append_section(None, &new);
+            if clipboard::has_files(&self.window.clipboard()) {
+                let paste = gio::Menu::new();
+                paste.append_item(&menu_item("Paste", "win.paste", Some("<Control>v")));
+                menu.append_section(None, &paste);
+            }
+        }
+        let select = gio::Menu::new();
+        select.append_item(&menu_item(
+            "Select All",
+            "win.select-all",
+            Some("<Control>a"),
+        ));
+        menu.append_section(None, &select);
+        menu.append_section(None, &view_options());
+        let folder_section = gio::Menu::new();
+        if !places::in_trash(&folder) && folder.path().is_some() {
+            folder_section.append(Some("Add to Sidebar"), Some("win.add-folder-bookmark"));
+        }
+        folder_section.append_item(&menu_item(
+            "Properties",
+            "win.properties",
+            Some("<Control>i"),
+        ));
+        menu.append_section(None, &folder_section);
+        Some(menu)
+    }
+
+    // Actions.
+
+    fn add_actions(self: &Rc<Self>) {
+        let action = |name: &str, f: fn(&Rc<Self>)| {
+            let action = gio::SimpleAction::new(name, None);
+            let weak = Rc::downgrade(self);
+            action.connect_activate(move |_, _| {
+                if let Some(window) = weak.upgrade() {
+                    f(&window);
+                }
+            });
+            self.window.add_action(&action);
+        };
+        let with_string = |name: &str, f: fn(&Rc<Self>, &str)| {
+            let action = gio::SimpleAction::new(name, Some(glib::VariantTy::STRING));
+            let weak = Rc::downgrade(self);
+            action.connect_activate(move |_, value| {
+                if let (Some(window), Some(value)) = (
+                    weak.upgrade(),
+                    value.and_then(|v| v.str().map(str::to_owned)),
+                ) {
+                    f(&window, &value);
+                }
+            });
+            self.window.add_action(&action);
+        };
+        action("back", |w| w.go_back());
+        action("forward", |w| w.go_forward());
+        action("up", |w| w.go_up());
+        action("home", |w| w.go(Location::Folder(places::home())));
+        action("location", |w| w.path.edit());
+        action("search", |w| {
+            w.search.grab_focus();
+        });
+        action("close", |w| w.window.close());
+        action("stop-search", |w| {
+            w.search.set_text("");
+            w.focus_items();
+        });
+        action("open", |w| {
+            let items = w.view.selected();
+            w.open(&items, false);
+        });
+        action("open-new-window", |w| {
+            let items = w.view.selected();
+            w.open(&items, true);
+        });
+        with_string("open-with", |w, id| {
+            let Some(app) = gio::AppInfo::all()
+                .into_iter()
+                .find(|app| app.id().as_deref() == Some(id))
+            else {
+                return;
+            };
+            let files = w.view.selected_files();
+            let context = gdk::Display::default().map(|display| display.app_launch_context());
+            if let Err(err) = app.launch(&files, context.as_ref()) {
+                w.toast(&format!(
+                    "Couldn't open with {}: {}",
+                    app.display_name(),
+                    err.message()
+                ));
+            }
+        });
+        action("open-with-other", |w| {
+            if let Some(file) = w.view.selected_files().first() {
+                w.launch_file(file, true);
+            }
+        });
+        action("open-location", |w| {
+            let files = w.view.selected_files();
+            if let Some(parent) = files.first().and_then(|file| file.parent()) {
+                w.go(Location::Folder(parent));
+                w.view.select_files(files);
+            }
+        });
+        with_string("open-place", |w, uri| {
+            if let Some(app) = w.application() {
+                open_folder(&app, &gio::File::for_uri(uri));
+            }
+        });
+        action("new-folder", |w| {
+            let w = Rc::clone(w);
+            glib::spawn_future_local(async move { w.new_item(true).await });
+        });
+        action("new-file", |w| {
+            let w = Rc::clone(w);
+            glib::spawn_future_local(async move { w.new_item(false).await });
+        });
+        action("rename", |w| {
+            let w = Rc::clone(w);
+            glib::spawn_future_local(async move { w.rename().await });
+        });
+        action("paste", |w| {
+            let w = Rc::clone(w);
+            glib::spawn_future_local(async move { w.paste().await });
+        });
+        action("undo", |w| {
+            let w = Rc::clone(w);
+            glib::spawn_future_local(async move { w.undo().await });
+        });
+        action("copy", |w| {
+            let files = w.view.selected_files();
+            if !files.is_empty() {
+                clipboard::set(&w.window.clipboard(), &files, false);
+            }
+        });
+        action("cut", |w| {
+            let files = w.view.selected_files();
+            if !files.is_empty() && !files.iter().any(places::in_trash) {
+                clipboard::set(&w.window.clipboard(), &files, true);
+            }
+        });
+        action("duplicate", |w| {
+            let files = w.view.selected_files();
+            if !files.is_empty() && w.can_write.get() && !files.iter().any(places::in_trash) {
+                w.run(Job::Duplicate(files), true, |window, outcome| {
+                    window.select_created(&outcome)
+                });
+            }
+        });
+        action("trash", |w| {
+            let files = w.view.selected_files();
+            w.trash_files(files);
+        });
+        action("delete", |w| {
+            let files = w.view.selected_files();
+            w.delete_files(files);
+        });
+        action("restore", |w| {
+            let files: Vec<gio::File> = w
+                .view
+                .selected_files()
+                .into_iter()
+                .filter(places::in_trash)
+                .collect();
+            if !files.is_empty() {
+                w.run(Job::Restore(files), true, |_, _| {});
+            }
+        });
+        action("empty-trash", |w| w.empty_trash());
+        action("compress", |w| {
+            let files = w.view.selected_files();
+            if let Some(folder) = files.first().and_then(|file| file.parent())
+                && files.iter().all(|file| file.path().is_some())
+            {
+                w.run(Job::Compress { files, folder }, true, |window, outcome| {
+                    window.select_created(&outcome);
+                });
+            }
+        });
+        action("extract", |w| {
+            let archives = w.view.selected_files();
+            w.extract(archives);
+        });
+        action("properties", |w| {
+            let infos = w.view.selected();
+            if !infos.is_empty() {
+                properties::show(&w.window, &infos);
+                return;
+            }
+            let Some(folder) = w.location().folder().cloned() else {
+                return;
+            };
+            let w = Rc::clone(w);
+            glib::spawn_future_local(async move {
+                if let Ok(info) = folder
+                    .query_info_future(
+                        files::ATTRIBUTES,
+                        gio::FileQueryInfoFlags::NONE,
+                        glib::Priority::DEFAULT,
+                    )
+                    .await
+                {
+                    info.set_attribute_object("standard::file", &folder);
+                    properties::show(&w.window, &[info]);
+                }
+            });
+        });
+        action("select-all", |w| match &*w.location.borrow() {
+            Location::Folder(_) => w.view.select_all(),
+            Location::Applications => {}
+        });
+        action("add-bookmark", |w| {
+            if let [file] = w.view.selected_files().as_slice() {
+                sidebar::add_bookmark(file);
+            }
+        });
+        action("add-folder-bookmark", |w| {
+            if let Some(folder) = w.location().folder() {
+                sidebar::add_bookmark(folder);
+            }
+        });
+        with_string("remove-bookmark", |_, uri| {
+            sidebar::remove_bookmark(&gio::File::for_uri(uri))
+        });
+        with_string("launch-app", |w, id| {
+            if let Some(app) = gio::AppInfo::all()
+                .into_iter()
+                .find(|app| app.id().as_deref() == Some(id))
+            {
+                w.launch_app(&app);
+            }
+        });
+        with_string("pin-start", |_, id| crate::apps::toggle_pin(true, id));
+        with_string("pin-taskbar", |_, id| crate::apps::toggle_pin(false, id));
+
+        for key in ["show-hidden", "view", "sort-by", "sort-descending"] {
+            self.window.add_action(&self.settings.create_action(key));
+        }
+    }
+}
+
+fn count(n: u32, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+fn icon_button(icon: &str, action: &str) -> gtk::Button {
+    gtk::Button::builder()
+        .icon_name(icon)
+        .action_name(action)
+        .build()
+}
+
+fn menu_item(label: &str, action: &str, keys: Option<&str>) -> gio::MenuItem {
+    let item = gio::MenuItem::new(Some(label), Some(action));
+    if let Some(keys) = keys {
+        item.set_attribute_value("accel", Some(&keys.to_variant()));
+    }
+    item
+}
+
+/// Showing hidden files and the sort order.
+fn view_options() -> gio::Menu {
+    let options = gio::Menu::new();
+    options.append_item(&menu_item(
+        "Show Hidden Files",
+        "win.show-hidden",
+        Some("<Control>h"),
+    ));
+    let sort = gio::Menu::new();
+    let by = gio::Menu::new();
+    for order in files::SortBy::ALL {
+        let item = gio::MenuItem::new(Some(order.label()), None);
+        item.set_action_and_target_value(Some("win.sort-by"), Some(&order.id().to_variant()));
+        by.append_item(&item);
+    }
+    sort.append_section(None, &by);
+    let direction = gio::Menu::new();
+    direction.append(Some("Reversed"), Some("win.sort-descending"));
+    sort.append_section(None, &direction);
+    options.append_submenu(Some("Sort By"), &sort);
+    options
+}
+
+fn main_menu() -> gtk::MenuButton {
+    let menu = gio::Menu::new();
+    let windows = gio::Menu::new();
+    windows.append_item(&menu_item(
+        "New Window",
+        "app.new-window",
+        Some("<Control>n"),
+    ));
+    menu.append_section(None, &windows);
+    menu.append_section(None, &view_options());
+    gtk::MenuButton::builder()
+        .icon_name("open-menu-symbolic")
+        .menu_model(&menu)
+        .primary(true)
+        .build()
+}
+
+/// The progress of all operations as one pie.
+fn draw_pie(area: &gtk::DrawingArea, cr: &gtk::cairo::Context, width: i32, height: i32) {
+    let tasks = ops::tasks().shown();
+    let known: Vec<f64> = tasks
+        .iter()
+        .filter_map(|task| task.fraction.get())
+        .collect();
+    let fraction = if known.is_empty() {
+        0.0
+    } else {
+        known.iter().sum::<f64>() / known.len() as f64
+    };
+    let color = area.color();
+    let (cx, cy) = (f64::from(width) / 2.0, f64::from(height) / 2.0);
+    let radius = cx.min(cy) - 1.0;
+    cr.set_source_rgba(
+        f64::from(color.red()),
+        f64::from(color.green()),
+        f64::from(color.blue()),
+        0.25,
+    );
+    cr.arc(cx, cy, radius, 0.0, std::f64::consts::TAU);
+    let _ = cr.fill();
+    if fraction > 0.0 {
+        cr.set_source_rgba(
+            f64::from(color.red()),
+            f64::from(color.green()),
+            f64::from(color.blue()),
+            1.0,
+        );
+        let start = -std::f64::consts::FRAC_PI_2;
+        cr.move_to(cx, cy);
+        cr.arc(
+            cx,
+            cy,
+            radius,
+            start,
+            start + fraction * std::f64::consts::TAU,
+        );
+        cr.close_path();
+        let _ = cr.fill();
+    }
+}

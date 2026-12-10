@@ -1,0 +1,99 @@
+/* Nest: items as in Finder, with the selection a soft rounded highlight. */
+
+.nest-grid {
+  padding: 12px;
+}
+
+.nest-grid > child {
+  background: none;
+  padding: 0;
+  margin: 2px;
+}
+
+.grid-item {
+  border-radius: 10px;
+  padding: 10px 6px 8px;
+}
+
+.nest-grid > child:hover .grid-item {
+  background: alpha(currentColor, 0.05);
+}
+
+.nest-grid > child:selected .grid-item {
+  background: alpha(@accent_bg_color, 0.22);
+}
+
+.nest-grid > child:selected .grid-item label {
+  color: @window_fg_color;
+}
+
+.grid-item image.thumbnail,
+.nest-list image.thumbnail {
+  filter: drop-shadow(0 1px 2px alpha(black, 0.35));
+}
+
+.hidden-file {
+  opacity: 0.55;
+}
+
+/* A folder or place that takes the files dragged over it. */
+.grid-item.drop-target,
+.nest-list .drop-target,
+.navigation-sidebar row.drop-target {
+  background: alpha(@accent_bg_color, 0.35);
+  box-shadow: inset 0 0 0 2px @accent_bg_color;
+}
+
+.nest-list > listview > row {
+  border-radius: 6px;
+}
+
+.nest-list > listview > row > cell {
+  padding: 4px 8px;
+}
+
+.nest-heading {
+  font-size: 0.8em;
+  font-weight: bold;
+  opacity: 0.55;
+  margin: 12px 6px 2px;
+}
+
+.navigation-sidebar row:first-child .nest-heading {
+  margin-top: 0;
+}
+
+button.eject {
+  min-height: 22px;
+  min-width: 22px;
+  padding: 0;
+}
+
+.pathbar .crumbs {
+  margin: 0 4px;
+}
+
+.pathbar button.crumb {
+  padding: 2px 6px;
+  min-height: 26px;
+}
+
+.pathbar button.crumb.current {
+  font-weight: bold;
+}
+
+.pathbar image.separator {
+  opacity: 0.4;
+  -gtk-icon-size: 12px;
+}
+
+.statusbar {
+  padding: 4px 12px;
+  font-size: 0.85em;
+  opacity: 0.7;
+}
+
+.tasks {
+  margin: 6px;
+  min-width: 300px;
+}

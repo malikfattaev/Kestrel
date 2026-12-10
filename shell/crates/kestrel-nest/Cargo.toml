@@ -1,0 +1,12 @@
+[package]
+name = "kestrel-nest"
+description = "Nest, Kestrel's file manager"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+adw = { package = "libadwaita", version = "0.9", features = ["v1_6"] }
+async-channel = "2"
+gio-unix = "0.22"
+gtk.workspace = true
