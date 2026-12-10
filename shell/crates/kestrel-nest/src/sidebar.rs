@@ -190,7 +190,10 @@ impl Sidebar {
         }
 
         self.heading("Locations");
-        let mut locations = vec![Place::Location(Location::Folder(gio::File::for_path("/")))];
+        let mut locations = vec![
+            Place::Location(Location::Folder(gio::File::for_path("/"))),
+            Place::Location(Location::Folder(places::network())),
+        ];
         for volume in self.volumes.volumes() {
             match volume.get_mount() {
                 Some(mount) if is_system(&mount) => {}

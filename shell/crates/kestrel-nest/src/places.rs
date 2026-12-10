@@ -57,9 +57,13 @@ fn is_root(file: &gio::File) -> bool {
     file.path().is_some_and(|path| path.parent().is_none())
 }
 
-/// The user folders that exist, in the order a sidebar shows them.
-pub fn user_folders() -> Vec<gio::File> {
-    use glib::UserDirectory::*;
+/// Where the computers and shares of the local network show.
+pub fn network() -> gio::File {
+    gio::File::for_uri("network:///")
+}
+
+/// Those of the user's folders that exist, in the order given.
+pub fn user_folders(folders: &[glib::UserDirectory]) -> Vec<gio::File> {
     let home = glib::home_dir();
     [Desktop, Documents, Downloads, Music, Pictures, Videos]
         .into_iter()
@@ -79,6 +83,9 @@ pub fn name(file: &gio::File) -> String {
     }
     if is_root(file) {
         return "Computer".into();
+    }
+    if file.equal(&network()) {
+        return "Network".into();
     }
     match file.path() {
         Some(path) => glib::filename_display_basename(path).into(),
@@ -100,6 +107,9 @@ pub fn icon(file: &gio::File) -> &'static str {
     }
     if is_root(file) {
         return "drive-harddisk-symbolic";
+    }
+    if file.equal(&network()) {
+        return "network-workgroup-symbolic";
     }
     let path = file.path();
     let special = [
