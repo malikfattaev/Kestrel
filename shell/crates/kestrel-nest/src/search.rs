@@ -19,7 +19,7 @@ pub struct Search {
     pub results: gio::ListStore,
     cancellable: RefCell<Option<gio::Cancellable>>,
     running: Rc<Cell<bool>>,
-    done: Rc<RefCell<Option<Box<dyn Fn()>>>>,
+    done: RefCell<Option<Rc<dyn Fn()>>>,
 }
 
 impl Search {
@@ -28,7 +28,7 @@ impl Search {
             results: gio::ListStore::new::<gio::FileInfo>(),
             cancellable: RefCell::default(),
             running: Rc::default(),
-            done: Rc::default(),
+            done: RefCell::default(),
         }
     }
 
@@ -39,7 +39,7 @@ impl Search {
 
     /// Calls `done` whenever a search has gone through every folder.
     pub fn connect_done(&self, done: impl Fn() + 'static) {
-        self.done.replace(Some(Box::new(done)));
+        self.done.replace(Some(Rc::new(done)));
     }
 
     pub fn stop(&self) {
@@ -62,7 +62,7 @@ impl Search {
         self.running.set(true);
         let results = self.results.clone();
         let root = root.clone();
-        let (running, done) = (self.running.clone(), self.done.clone());
+        let (running, done) = (self.running.clone(), self.done.borrow().clone());
         glib::spawn_future_local(async move {
             let mut folders = VecDeque::from([root]);
             while let Some(folder) = folders.pop_front() {
@@ -114,7 +114,7 @@ impl Search {
             // A search cut short has another one running after it.
             if !cancellable.is_cancelled() {
                 running.set(false);
-                if let Some(done) = done.borrow().as_ref() {
+                if let Some(done) = &done {
                     done();
                 }
             }
