@@ -1,0 +1,38 @@
+#!/bin/sh
+# Kestrel display helper. `kestrel-display` sets every output up once;
+# `kestrel-display --watch` re-fits whenever displays change (hotplug, VM window resize).
+
+fit() {
+  # The kernel's first listed mode is the display's preferred one. It is read from sysfs
+  # because the compositor does not always refresh its own mode list after a resize.
+  wlr-randr | awk '/^[^ ]/{print $1}' |
+    while read -r out; do
+      modes=$(ls /sys/class/drm/card*-"$out"/modes 2>/dev/null | head -1)
+      mode=$(head -1 "$modes" 2>/dev/null)
+      [ -n "$mode" ] || continue
+      scale=1
+      [ "${mode%x*}" -ge 2400 ] && scale=2
+      wlr-randr --output "$out" --custom-mode "$mode" --scale "$scale"
+    done
+}
+
+if [ "$1" = "--watch" ]; then
+  udevadm monitor --udev --subsystem-match=drm | while read -r line; do
+    case "$line" in *change*) sleep 0.3; fit ;; esac
+  done
+  exit 0
+fi
+
+# Optional fixed starting resolution (handy in VMs): /etc/kestrel/display with MODE=WIDTHxHEIGHT
+MODE=""
+[ -r /etc/kestrel/display ] && . /etc/kestrel/display
+if [ -n "$MODE" ]; then
+  width=${MODE%x*}
+  scale=1
+  [ "$width" -ge 2400 ] && scale=2
+  wlr-randr | awk '/^[^ ]/{print $1}' |
+    while read -r out; do wlr-randr --output "$out" --custom-mode "$MODE" --scale "$scale"; done
+else
+  fit
+fi
+
