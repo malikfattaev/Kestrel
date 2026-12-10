@@ -3,6 +3,7 @@
 
 mod apps;
 mod clock;
+mod keyboard;
 mod network;
 mod sound;
 mod start;
@@ -45,6 +46,9 @@ fn build(app: &Application) {
 
     let tray = GBox::new(Orientation::Horizontal, 2);
     tray.add_css_class("tray");
+    if let Some(keyboard) = keyboard::widget() {
+        tray.append(&keyboard);
+    }
     tray.append(&network::widget());
     tray.append(&sound::widget());
     tray.append(&clock::widget());
