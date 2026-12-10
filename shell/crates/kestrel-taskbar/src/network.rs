@@ -8,8 +8,8 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{
-    Box as GBox, Button, Image, Label, MenuButton, Orientation, PasswordEntry, Popover,
-    PolicyType, ScrolledWindow, Separator, Switch, gio, glib,
+    Box as GBox, Button, Image, Label, MenuButton, Orientation, PasswordEntry, PolicyType, Popover,
+    ScrolledWindow, Separator, Switch, gio, glib,
 };
 
 use crate::{icon_button, run};
@@ -45,7 +45,12 @@ fn link_quality(name: &str) -> Option<u32> {
     let line = table
         .lines()
         .find(|line| line.trim_start().starts_with(&format!("{name}:")))?;
-    let quality: f32 = line.split_whitespace().nth(2)?.trim_end_matches('.').parse().ok()?;
+    let quality: f32 = line
+        .split_whitespace()
+        .nth(2)?
+        .trim_end_matches('.')
+        .parse()
+        .ok()?;
     Some((quality / 70.0 * 100.0).clamp(0.0, 100.0) as u32)
 }
 
@@ -86,7 +91,11 @@ fn unescape(field: &str) -> String {
     let mut out = String::with_capacity(field.len());
     let mut chars = field.chars();
     while let Some(c) = chars.next() {
-        out.push(if c == '\\' { chars.next().unwrap_or(c) } else { c });
+        out.push(if c == '\\' {
+            chars.next().unwrap_or(c)
+        } else {
+            c
+        });
     }
     out
 }
@@ -256,7 +265,11 @@ pub fn widget() -> MenuButton {
         .propagate_natural_height(true)
         .max_content_height(280)
         .build();
-    let message = Label::builder().xalign(0.0).wrap(true).visible(false).build();
+    let message = Label::builder()
+        .xalign(0.0)
+        .wrap(true)
+        .visible(false)
+        .build();
     message.add_css_class("popover-dim");
 
     let join_title = Label::builder().xalign(0.0).wrap(true).build();
@@ -363,7 +376,10 @@ impl Indicator {
             return;
         };
         let (kind, icon) = if link.name.starts_with("wl") {
-            ("Wi-Fi", signal_icon(link_quality(&link.name).unwrap_or(100)))
+            (
+                "Wi-Fi",
+                signal_icon(link_quality(&link.name).unwrap_or(100)),
+            )
         } else {
             ("Ethernet", "globe-symbolic")
         };
@@ -401,7 +417,14 @@ impl Indicator {
         if let Some(out) = nmcli(&["-t", "-f", "NAME,TYPE", "connection"], None).await {
             self.known.replace(parse_known(&out));
         }
-        let list = ["-t", "-f", "IN-USE,SIGNAL,SECURITY,SSID", "device", "wifi", "list"];
+        let list = [
+            "-t",
+            "-f",
+            "IN-USE,SIGNAL,SECURITY,SSID",
+            "device",
+            "wifi",
+            "list",
+        ];
         let networks = nmcli(&list, None).await.map(|out| parse_networks(&out));
         Some(networks.unwrap_or_default())
     }
@@ -493,7 +516,14 @@ impl Indicator {
         self.message.set_visible(true);
         self.message
             .set_text(&format!("Joining “{}”…", network.ssid));
-        let args = ["--wait", JOIN_WAIT, "device", "wifi", "connect", &network.ssid];
+        let args = [
+            "--wait",
+            JOIN_WAIT,
+            "device",
+            "wifi",
+            "connect",
+            &network.ssid,
+        ];
         if nmcli(&args, None).await.is_some() {
             self.popover.popdown();
             self.update();
