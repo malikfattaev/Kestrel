@@ -3,6 +3,8 @@
 //! do when a name is taken, can be cancelled, and leaves a way to undo it when it can.
 
 use std::cell::{Cell, RefCell};
+use std::io::Read;
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -864,14 +866,16 @@ impl Worker {
         let target = unique(folder, &name, false, "");
         let path = target.path()?;
         let mut command = Command::new("bsdtar");
-        command.arg("-a").arg("-cf").arg(&path);
+        // Names go in as "./name", which the archive then drops: bsdtar would take a name
+        // starting with "-" for an option and one starting with "@" for an archive.
+        command.arg("-a").arg("-cf").arg(&path).arg("-s").arg("|^\\./||");
         for file in files {
             let (Some(parent), Some(name)) =
                 (file.parent().and_then(|p| p.path()), file.basename())
             else {
                 continue;
             };
-            command.arg("-C").arg(parent).arg(name);
+            command.arg("-C").arg(parent).arg(Path::new(".").join(name));
         }
         match self.command(command) {
             Ok(()) => Some(target),
