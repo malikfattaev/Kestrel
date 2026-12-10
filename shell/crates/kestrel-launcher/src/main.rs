@@ -5,6 +5,7 @@
 
 mod apps;
 mod bar;
+mod pins;
 mod power;
 mod search;
 mod start;
@@ -47,8 +48,9 @@ fn main() -> glib::ExitCode {
 
 fn build(app: &Application, background: Rc<Cell<bool>>) {
     kestrel_style::load();
-    let bar = SearchBar::new(app);
-    let start = StartMenu::new(app);
+    let pins = pins::Pins::new();
+    let bar = SearchBar::new(app, pins.clone());
+    let start = StartMenu::new(app, pins);
 
     let start_menu = gio::SimpleAction::new_stateful(START_MENU, None, &false.to_variant());
     start_menu.connect_activate(glib::clone!(

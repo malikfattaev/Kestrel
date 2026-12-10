@@ -1,25 +1,25 @@
 //! The start menu, above the start button: a search field, the apps pinned to the menu,
-//! and along the bottom About, Settings and the power menu. Typing searches
-//! every app; the arrow keys move through the grid and Enter opens the selected app.
+//! and along the bottom About, Settings and the power menu. Typing searches every app;
+//! the arrow keys move through the grid and Enter opens the selected app. Pinned apps can
+//! be dragged into a new order, and right-click pins or unpins an app, as on Windows.
 //! Escape, a click elsewhere or opening something closes the menu.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gio_unix::DesktopAppInfo;
 use gtk::prelude::*;
 use gtk::{
-    Align, Application, ApplicationWindow, Box as GBox, Button, Entry, EventControllerKey, FlowBox,
-    GestureClick, Label, MenuButton, Orientation, PropagationPhase, SelectionMode, gdk, gio, glib,
+    Align, Application, ApplicationWindow, Box as GBox, Button, Entry, EventControllerKey,
+    GestureClick, Label, MenuButton, Orientation, PopoverMenu, PropagationPhase, gdk, gio, glib,
     graphene, pango,
 };
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
-use kestrel_style::{TASKBAR_MARGIN, TASKBAR_WINDOW_GAP};
+use kestrel_style::{Reorder, TASKBAR_MARGIN, TASKBAR_WINDOW_GAP};
 
+use crate::pins::{Pins, Place};
 use crate::{apps, power};
 
-const SCHEMA: &str = "org.kestrel.start";
-const PINNED_KEY: &str = "pinned-apps";
 /// The round buttons beside the power button: their icon and the app each one opens.
 const SHORTCUTS: [(&str, &str); 2] = [
     ("help-about-symbolic", "org.kestrel.About.desktop"),
@@ -28,40 +28,44 @@ const SHORTCUTS: [(&str, &str); 2] = [
 const COLUMNS: u32 = 5;
 const ROWS: u32 = 2;
 const ICON_SIZE: i32 = 40;
+const TILE_SPACING: i32 = 4;
 
 pub struct StartMenu {
     window: ApplicationWindow,
     panel: GBox,
     entry: Entry,
     heading: Label,
-    grid: FlowBox,
+    grid: Reorder,
+    /// The menu of a tile: pins or unpins its app.
+    tile_menu: PopoverMenu,
     empty: Label,
     /// The footer buttons that open an app, with that app's desktop id.
     shortcuts: Vec<(Button, &'static str)>,
     power: MenuButton,
-    pins: Option<gio::Settings>,
+    pins: Rc<Pins>,
     /// Every app that can be opened, read again each time the menu shows.
     apps: RefCell<Vec<DesktopAppInfo>>,
-    /// The apps in the grid, in order.
+    /// The apps in the grid, in the order they were given to it.
+    listed: RefCell<Vec<DesktopAppInfo>>,
+    /// The apps in the grid in the order shown, and the one selected with the keyboard.
     shown: RefCell<Vec<DesktopAppInfo>>,
+    selected: Cell<Option<usize>>,
 }
 
 impl StartMenu {
-    pub fn new(app: &Application) -> Rc<Self> {
+    pub fn new(app: &Application, pins: Rc<Pins>) -> Rc<Self> {
         let entry = Entry::builder()
             .placeholder_text("Search apps")
             .primary_icon_name("system-search-symbolic")
             .build();
         let heading = Label::builder().xalign(0.0).build();
         heading.add_css_class("start-heading");
-        let grid = FlowBox::builder()
-            .min_children_per_line(COLUMNS)
-            .max_children_per_line(COLUMNS)
-            .homogeneous(true)
-            .selection_mode(SelectionMode::Single)
-            .valign(Align::Start)
-            .build();
-        grid.add_css_class("start-grid");
+        let grid = Reorder::new(Some(COLUMNS as usize), TILE_SPACING);
+        grid.set_halign(Align::Start);
+        grid.set_valign(Align::Start);
+        let tile_menu = PopoverMenu::from_model(None::<&gio::MenuModel>);
+        tile_menu.set_parent(&grid);
+        tile_menu.set_has_arrow(false);
         let empty = Label::builder()
             .label("No apps found")
             .vexpand(true)
@@ -138,12 +142,15 @@ impl StartMenu {
                 entry,
                 heading,
                 grid,
+                tile_menu,
                 empty,
                 shortcuts,
                 power,
-                pins: start_settings(),
+                pins,
                 apps: RefCell::default(),
+                listed: RefCell::default(),
                 shown: RefCell::default(),
+                selected: Cell::default(),
             }
         });
         menu.connect_signals(&backdrop);
@@ -160,16 +167,36 @@ impl StartMenu {
             #[weak(rename_to = menu)]
             self,
             move |_| {
-                if let Some(index) = menu.selected() {
-                    menu.open(index);
+                let app = menu
+                    .selected
+                    .get()
+                    .and_then(|index| menu.shown.borrow().get(index).cloned());
+                if let Some(app) = app {
+                    menu.open(&app);
                 }
             }
         ));
-        self.grid.connect_child_activated(glib::clone!(
+        self.grid.connect_reordered(glib::clone!(
             #[weak(rename_to = menu)]
             self,
-            move |_, child| menu.open(child.index())
+            move |order| menu.save_order(order)
         ));
+        // Pinning or unpinning from a tile's menu shows at once.
+        self.pins.connect_changed(
+            Place::Start,
+            glib::clone!(
+                #[weak(rename_to = menu)]
+                self,
+                move || {
+                    let ids: Vec<String> = menu.shown.borrow().iter().map(apps::id).collect();
+                    if !menu.searching() && ids != menu.pins.ids(Place::Start) {
+                        menu.update();
+                    }
+                }
+            ),
+        );
+        self.window
+            .insert_action_group("pins", Some(&self.pins.actions()));
         for (button, app) in &self.shortcuts {
             let app = *app;
             button.connect_clicked(glib::clone!(
@@ -221,7 +248,7 @@ impl StartMenu {
                     .panel
                     .compute_bounds(&backdrop)
                     .is_some_and(|bounds| bounds.contains_point(&point));
-                if !inside && !menu.power.is_active() {
+                if !inside && !menu.power.is_active() && !menu.tile_menu.is_visible() {
                     menu.hide();
                 }
             }
@@ -239,7 +266,7 @@ impl StartMenu {
         self.window.is_visible()
     }
 
-    pub fn show(&self) {
+    pub fn show(self: &Rc<Self>) {
         self.apps.replace(apps::all());
         self.entry.set_text("");
         self.update();
@@ -252,54 +279,121 @@ impl StartMenu {
 
     pub fn hide(&self) {
         self.power.popdown();
+        self.tile_menu.popdown();
         self.window.set_visible(false);
     }
 
+    fn searching(&self) -> bool {
+        !self.entry.text().trim().is_empty()
+    }
+
     /// Shows the pinned apps, or the apps matching what was typed with the best selected.
-    fn update(&self) {
-        let query = self.entry.text();
-        let searching = !query.trim().is_empty();
-        let shown = if searching {
-            let mut found = apps::matching(&self.apps.borrow(), &query);
+    fn update(self: &Rc<Self>) {
+        let searching = self.searching();
+        let shown: Vec<DesktopAppInfo> = if searching {
+            let mut found = apps::matching(&self.apps.borrow(), &self.entry.text());
             found.truncate((COLUMNS * ROWS) as usize);
             found
         } else {
-            self.pinned()
+            self.pins
+                .ids(Place::Start)
+                .iter()
+                .filter_map(|id| DesktopAppInfo::new(id))
+                .collect()
         };
 
         self.heading
             .set_text(if searching { "Results" } else { "Pinned" });
-        self.grid.remove_all();
-        for app in &shown {
-            self.grid.append(&tile(app));
-        }
+        let tiles: Vec<gtk::Widget> = shown.iter().map(|app| self.tile(app).upcast()).collect();
+        // Search results keep their order; pinned apps can be dragged.
+        let movable = if searching { 0 } else { tiles.len() };
+        self.grid.set_items(&tiles, movable);
         self.empty.set_visible(shown.is_empty());
-        if searching {
-            self.select(0);
-        }
+        self.listed.replace(shown.clone());
         self.shown.replace(shown);
+        self.select(searching.then_some(0));
     }
 
-    fn pinned(&self) -> Vec<DesktopAppInfo> {
-        self.pins.as_ref().map_or_else(Vec::new, |pins| {
-            pins.strv(PINNED_KEY)
-                .iter()
-                .filter_map(|id| DesktopAppInfo::new(id))
-                .collect()
-        })
+    /// An app in the grid, its icon over its name: a click opens it, right-click shows
+    /// its pin menu.
+    fn tile(self: &Rc<Self>, app: &DesktopAppInfo) -> Button {
+        let name = Label::builder()
+            .label(app.display_name())
+            .justify(gtk::Justification::Center)
+            .wrap(true)
+            .wrap_mode(pango::WrapMode::WordChar)
+            .lines(2)
+            .ellipsize(pango::EllipsizeMode::End)
+            .max_width_chars(10)
+            .build();
+        name.add_css_class("start-tile-name");
+        let content = GBox::new(Orientation::Vertical, 6);
+        content.append(&kestrel_style::app_icon(app, ICON_SIZE));
+        content.append(&name);
+
+        let tile = Button::builder().child(&content).build();
+        tile.add_css_class("start-tile");
+        tile.connect_clicked(glib::clone!(
+            #[weak(rename_to = menu)]
+            self,
+            #[strong]
+            app,
+            move |_| menu.open(&app)
+        ));
+        let secondary = GestureClick::builder()
+            .button(gdk::BUTTON_SECONDARY)
+            .build();
+        secondary.connect_pressed(glib::clone!(
+            #[weak(rename_to = menu)]
+            self,
+            #[weak]
+            tile,
+            #[strong]
+            app,
+            move |_, _, _, _| menu.show_tile_menu(&tile, &app)
+        ));
+        tile.add_controller(secondary);
+        tile
     }
 
-    fn selected(&self) -> Option<i32> {
-        self.grid
-            .selected_children()
-            .first()
-            .map(|child| child.index())
+    fn show_tile_menu(&self, tile: &Button, app: &DesktopAppInfo) {
+        let Some(bounds) = tile.compute_bounds(&self.grid) else {
+            return;
+        };
+        self.tile_menu
+            .set_menu_model(Some(&self.pins.menu(&apps::id(app))));
+        self.tile_menu.set_pointing_to(Some(&gdk::Rectangle::new(
+            bounds.x() as i32,
+            bounds.y() as i32,
+            bounds.width() as i32,
+            bounds.height() as i32,
+        )));
+        self.tile_menu.popup();
     }
 
-    fn select(&self, index: i32) {
-        if let Some(child) = self.grid.child_at_index(index) {
-            self.grid.select_child(&child);
+    /// Keeps the order the pinned apps were dragged into.
+    fn save_order(&self, order: &[usize]) {
+        let listed = self.listed.borrow();
+        let shown: Vec<DesktopAppInfo> = order
+            .iter()
+            .filter_map(|&index| listed.get(index).cloned())
+            .collect();
+        let ids: Vec<String> = shown.iter().map(apps::id).collect();
+        self.shown.replace(shown);
+        self.select(None);
+        self.pins.set(Place::Start, &ids);
+    }
+
+    /// Marks the tile at `index` in the order shown, or none.
+    fn select(&self, index: Option<usize>) {
+        for (i, tile) in self.grid.widgets().iter().enumerate() {
+            if Some(i) == index {
+                tile.add_css_class("selected");
+            } else {
+                tile.remove_css_class("selected");
+            }
         }
+        self.selected.set(index);
     }
 
     fn move_selection(&self, step: i32) {
@@ -308,43 +402,14 @@ impl StartMenu {
             return;
         }
         let next = self
-            .selected()
-            .map_or(0, |index| (index + step).clamp(0, count - 1));
-        self.select(next);
+            .selected
+            .get()
+            .map_or(0, |index| (index as i32 + step).clamp(0, count - 1));
+        self.select(Some(next as usize));
     }
 
-    fn open(&self, index: i32) {
-        let Some(app) = usize::try_from(index)
-            .ok()
-            .and_then(|index| self.shown.borrow().get(index).cloned())
-        else {
-            return;
-        };
-        apps::open(&app, &self.window);
+    fn open(&self, app: &DesktopAppInfo) {
+        apps::open(app, &self.window);
         self.hide();
     }
-}
-
-/// An app in the grid: its icon over its name.
-fn tile(app: &DesktopAppInfo) -> GBox {
-    let name = Label::builder()
-        .label(app.display_name())
-        .justify(gtk::Justification::Center)
-        .wrap(true)
-        .wrap_mode(pango::WrapMode::WordChar)
-        .lines(2)
-        .ellipsize(pango::EllipsizeMode::End)
-        .max_width_chars(10)
-        .build();
-    name.add_css_class("start-tile-name");
-    let tile = GBox::new(Orientation::Vertical, 6);
-    tile.add_css_class("start-tile");
-    tile.append(&kestrel_style::app_icon(app, ICON_SIZE));
-    tile.append(&name);
-    tile
-}
-
-fn start_settings() -> Option<gio::Settings> {
-    gio::SettingsSchemaSource::default()?.lookup(SCHEMA, true)?;
-    Some(gio::Settings::new(SCHEMA))
 }

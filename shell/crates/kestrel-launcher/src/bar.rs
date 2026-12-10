@@ -1,6 +1,6 @@
 //! The search bar in the middle of the screen, like Spotlight. Typing part of an app's
-//! name lists it; Enter or a click opens it, right-click pins it to the taskbar. Escape or
-//! a click elsewhere hides the bar.
+//! name lists it; Enter or a click opens it, right-click pins it to the start menu or the
+//! taskbar. Escape or a click elsewhere hides the bar.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -15,14 +15,12 @@ use gtk::{
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use crate::apps;
+use crate::pins::Pins;
 
 const MAX_RESULTS: usize = 7;
 const ICON_SIZE: i32 = 32;
 /// Space above the bar, as a share of the screen's height.
 const TOP_SHARE: f64 = 0.22;
-/// The taskbar's pinned apps.
-const TASKBAR_SCHEMA: &str = "org.kestrel.taskbar";
-const PINNED_KEY: &str = "pinned-apps";
 
 pub struct SearchBar {
     window: ApplicationWindow,
@@ -31,7 +29,7 @@ pub struct SearchBar {
     separator: Separator,
     results: ListBox,
     menu: PopoverMenu,
-    pins: Option<gio::Settings>,
+    pins: Rc<Pins>,
     /// Every app that can be opened, read again each time the bar shows.
     apps: RefCell<Vec<DesktopAppInfo>>,
     /// The apps in the result rows, in order.
@@ -39,7 +37,7 @@ pub struct SearchBar {
 }
 
 impl SearchBar {
-    pub fn new(app: &Application) -> Rc<Self> {
+    pub fn new(app: &Application, pins: Rc<Pins>) -> Rc<Self> {
         let entry = Entry::builder()
             .placeholder_text("Search apps")
             .primary_icon_name("system-search-symbolic")
@@ -88,7 +86,7 @@ impl SearchBar {
             separator,
             results,
             menu,
-            pins: taskbar_settings(),
+            pins,
             apps: RefCell::default(),
             shown: RefCell::default(),
         });
@@ -171,19 +169,8 @@ impl SearchBar {
         ));
         self.results.add_controller(secondary);
 
-        let actions = gio::SimpleActionGroup::new();
-        let toggle_pin = gio::SimpleAction::new("toggle-pin", Some(glib::VariantTy::STRING));
-        toggle_pin.connect_activate(glib::clone!(
-            #[weak(rename_to = bar)]
-            self,
-            move |_, id| {
-                if let Some(id) = id.and_then(|id| id.str()) {
-                    bar.toggle_pin(id);
-                }
-            }
-        ));
-        actions.add_action(&toggle_pin);
-        self.window.insert_action_group("launcher", Some(&actions));
+        self.window
+            .insert_action_group("pins", Some(&self.pins.actions()));
     }
 
     pub fn is_visible(&self) -> bool {
@@ -254,49 +241,18 @@ impl SearchBar {
 
     /// The menu of the result row under the pointer: pins or unpins its app.
     fn show_menu(&self, x: f64, y: f64) {
-        let (Some(pins), Some(row)) = (&self.pins, self.results.row_at_y(y as i32)) else {
+        let Some(row) = self.results.row_at_y(y as i32) else {
             return;
         };
         let Some(app) = self.shown.borrow().get(row.index() as usize).cloned() else {
             return;
         };
         self.results.select_row(Some(&row));
-        let id = apps::id(&app);
-        let pinned = pins.strv(PINNED_KEY).iter().any(|pin| pin == id.as_str());
-        let label = if pinned {
-            "Unpin from Taskbar"
-        } else {
-            "Pin to Taskbar"
-        };
-        let item = gio::MenuItem::new(Some(label), None);
-        item.set_action_and_target_value(Some("launcher.toggle-pin"), Some(&id.to_variant()));
-        let model = gio::Menu::new();
-        model.append_item(&item);
-        self.menu.set_menu_model(Some(&model));
+        self.menu
+            .set_menu_model(Some(&self.pins.menu(&apps::id(&app))));
         self.menu
             .set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
         self.menu.popup();
-    }
-
-    fn toggle_pin(&self, id: &str) {
-        let Some(pins) = &self.pins else {
-            return;
-        };
-        let mut pinned: Vec<String> = pins
-            .strv(PINNED_KEY)
-            .iter()
-            .map(ToString::to_string)
-            .collect();
-        match pinned.iter().position(|pin| pin == id) {
-            Some(index) => {
-                pinned.remove(index);
-            }
-            None => pinned.push(id.to_owned()),
-        }
-        let pinned: Vec<&str> = pinned.iter().map(String::as_str).collect();
-        if let Err(err) = pins.set_strv(PINNED_KEY, pinned.as_slice()) {
-            eprintln!("kestrel-launcher: cannot save pinned apps: {err}");
-        }
     }
 }
 
@@ -329,9 +285,4 @@ fn result_row(app: &DesktopAppInfo) -> GBox {
     row.append(&icon);
     row.append(&text);
     row
-}
-
-fn taskbar_settings() -> Option<gio::Settings> {
-    gio::SettingsSchemaSource::default()?.lookup(TASKBAR_SCHEMA, true)?;
-    Some(gio::Settings::new(TASKBAR_SCHEMA))
 }
