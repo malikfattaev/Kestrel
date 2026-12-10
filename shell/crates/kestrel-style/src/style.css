@@ -136,7 +136,8 @@ menubutton.tray-button > button {
 
 /* Icon-only tray buttons are circles, so their icons sit close together. */
 menubutton.tray-button > button.image-button {
-  min-width: 30px;
+  min-height: 34px;
+  min-width: 34px;
   padding: 0;
 }
 

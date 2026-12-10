@@ -69,6 +69,8 @@ pub(crate) fn icon_button(icon: &str) -> MenuButton {
     let button = MenuButton::builder()
         .icon_name(icon)
         .direction(ArrowType::Up)
+        // Kept square, so the hover mark is a circle rather than a bar-tall pill.
+        .valign(gtk::Align::Center)
         .build();
     button.add_css_class("tray-button");
     button
