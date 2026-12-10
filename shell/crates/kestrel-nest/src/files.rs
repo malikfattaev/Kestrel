@@ -197,7 +197,7 @@ pub fn split_name(name: &str) -> (&str, &str) {
 
 /// Whether the file is an archive Nest can extract.
 pub fn is_archive(content_type: &str) -> bool {
-    const ARCHIVES: [&str; 12] = [
+    const ARCHIVES: [&str; 11] = [
         "application/zip",
         "application/x-tar",
         "application/x-compressed-tar",
@@ -207,7 +207,6 @@ pub fn is_archive(content_type: &str) -> bool {
         "application/x-7z-compressed",
         "application/vnd.rar",
         "application/x-rar",
-        "application/gzip",
         "application/x-cpio",
         "application/x-iso9660-image",
     ];
