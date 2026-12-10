@@ -123,8 +123,6 @@ fn screen(app: &Application, lock: &Instance, monitor: &gdk::Monitor) -> Applica
         ),
     );
 
-    let user = Label::new(Some(&user_name()));
-    user.add_css_class("lock-user");
     let password = PasswordEntry::builder()
         .placeholder_text("Enter Password")
         .show_peek_icon(true)
@@ -136,7 +134,6 @@ fn screen(app: &Application, lock: &Instance, monitor: &gdk::Monitor) -> Applica
     let login = GBox::new(Orientation::Vertical, 10);
     login.set_valign(Align::End);
     login.add_css_class("lock-login");
-    login.append(&user);
     login.append(&password);
     login.append(&message);
 
@@ -196,16 +193,6 @@ fn screen(app: &Application, lock: &Instance, monitor: &gdk::Monitor) -> Applica
         }
     ));
     window
-}
-
-/// The user's name as people write it, or else the one they log in with.
-fn user_name() -> String {
-    let name = glib::real_name();
-    // GLib's word for an account without one.
-    if name.is_empty() || name == "Unknown" {
-        return glib::user_name().to_string_lossy().into_owned();
-    }
-    name.to_string_lossy().into_owned()
 }
 
 /// Switches the keyboard to its first layout and returns the one that was in use.
