@@ -44,7 +44,15 @@ pub fn page() -> adw::PreferencesPage {
             #[strong]
             shown,
             move |settings, _| {
-                shown.replace(show(&tiles, settings));
+                // A picture shown already only gets selected; a new one fills the tiles again.
+                let current = gio::File::for_uri(&settings.string(KEYS[0])).path();
+                let index = current.and_then(|path| shown.borrow().iter().position(|p| *p == path));
+                match index.and_then(|index| tiles.child_at_index(index as i32)) {
+                    Some(tile) => tiles.select_child(&tile),
+                    None => {
+                        shown.replace(show(&tiles, settings));
+                    }
+                }
             }
         ),
     );
@@ -52,8 +60,10 @@ pub fn page() -> adw::PreferencesPage {
         #[strong]
         settings,
         move |_, tile| {
-            if let Some(path) = shown.borrow().get(tile.index() as usize) {
-                pick(&settings, path);
+            // Not borrowed while picking: the settings change refreshes the tiles.
+            let path = shown.borrow().get(tile.index() as usize).cloned();
+            if let Some(path) = path {
+                pick(&settings, &path);
             }
         }
     ));
