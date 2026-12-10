@@ -17,6 +17,9 @@ use crate::window::Window;
 
 const GRID_ICON: i32 = 64;
 const LIST_ICON: i32 = 24;
+/// The most columns the grid lays out. It keeps thirty rows of them as widgets at all
+/// times, so a wider limit costs memory and time in every large folder.
+const GRID_COLUMNS: u32 = 16;
 /// A folder still loading after this long shows a spinner.
 const SLOW: Duration = Duration::from_millis(400);
 
@@ -95,7 +98,7 @@ impl View {
                 .model(&selection)
                 .factory(&grid_factory(this.clone()))
                 .enable_rubberband(true)
-                .max_columns(64)
+                .max_columns(GRID_COLUMNS)
                 .build();
             grid.add_css_class("nest-grid");
             let list = gtk::ColumnView::builder()
