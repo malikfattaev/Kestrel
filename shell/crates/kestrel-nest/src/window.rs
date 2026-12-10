@@ -1131,11 +1131,28 @@ impl Window {
         }
     }
 
+    /// Opens a file in its default app, or asks which app to use.
     fn launch_file(self: &Rc<Self>, file: &gio::File, always_ask: bool) {
-        let launcher = gtk::FileLauncher::new(Some(file));
-        launcher.set_always_ask(always_ask);
         let weak = Rc::downgrade(self);
         let name = places::name(file);
+        if !always_ask {
+            // Straight to the default app: the portal would ask which app to use until one
+            // has been picked a few times.
+            let context = WidgetExt::display(&self.window).app_launch_context();
+            gio::AppInfo::launch_default_for_uri_async(
+                &file.uri(),
+                Some(&context),
+                gio::Cancellable::NONE,
+                move |result| {
+                    if let (Err(err), Some(window)) = (result, weak.upgrade()) {
+                        window.toast(&format!("Couldn't open “{name}”: {}", err.message()));
+                    }
+                },
+            );
+            return;
+        }
+        let launcher = gtk::FileLauncher::new(Some(file));
+        launcher.set_always_ask(true);
         launcher.launch(Some(&self.window), gio::Cancellable::NONE, move |result| {
             if let (Err(err), Some(window)) = (result, weak.upgrade())
                 && !err.matches(gtk::DialogError::Dismissed)
