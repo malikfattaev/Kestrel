@@ -15,7 +15,6 @@ for b in kestrel-desktop kestrel-taskbar; do sudo install -m755 target/release/$
 sudo cp -r ~/kestrel/packages/kestrel-defaults/files/. /
 # New users get these from /etc/skel; the existing dev user needs them refreshed.
 cp -rT /etc/skel/.config ~/.config
-sudo install -Dm644 ~/kestrel/branding/logo/kestrel.svg /usr/share/icons/hicolor/scalable/apps/kestrel.svg
 sudo gtk-update-icon-cache -q /usr/share/icons/hicolor
 sudo mkdir -p /usr/share/backgrounds/kestrel
 rsvg-convert -w 3840 ~/kestrel/branding/wallpapers/kestrel-default.svg \

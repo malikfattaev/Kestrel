@@ -3,8 +3,8 @@
 use gtk::prelude::*;
 use gtk::{Button, Image, gdk, gio, glib};
 
-const ICON: &str = "kestrel";
-const ICON_SIZE: i32 = 26;
+const ICON: &str = "kestrel-start";
+const ICON_SIZE: i32 = 24;
 
 pub fn button() -> Button {
     let icon = Image::from_icon_name(ICON);
