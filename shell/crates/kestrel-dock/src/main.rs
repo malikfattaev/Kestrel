@@ -23,7 +23,7 @@ const PINNED: &[(&str, Option<(&str, &str)>)] = &[
 
 const ICON_SIZE: i32 = 48;
 /// Space between the dock and maximized windows above it.
-const WINDOW_GAP: i32 = 6;
+const WINDOW_GAP: i32 = 3;
 const BOTTOM_MARGIN: i32 = 12;
 /// Room at the sides for the dock's shadow.
 const SIDE_MARGIN: i32 = 8;
