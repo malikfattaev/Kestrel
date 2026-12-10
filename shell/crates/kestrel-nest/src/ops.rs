@@ -184,10 +184,6 @@ pub fn take_undo() -> Option<Undo> {
     LAST_UNDO.with_borrow_mut(Option::take)
 }
 
-pub fn can_undo() -> bool {
-    LAST_UNDO.with_borrow(Option::is_some)
-}
-
 /// Runs a job; `ask` settles name conflicts and `done` gets the outcome.
 pub fn run(
     job: Job,

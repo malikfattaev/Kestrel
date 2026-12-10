@@ -60,8 +60,6 @@ pub struct Window {
     pie: gtk::DrawingArea,
     can_write: Cell<bool>,
     ticking: Cell<bool>,
-    /// The offer to undo the last move to the Trash, while it shows.
-    undo_toast: RefCell<Option<adw::Toast>>,
 }
 
 /// What each tab has of its own: its items, the place it shows and where it has been.
@@ -251,7 +249,6 @@ impl Window {
                 pie,
                 can_write: Cell::new(false),
                 ticking: Cell::new(false),
-                undo_toast: RefCell::default(),
             }
         });
         this.build();
@@ -1279,18 +1276,9 @@ impl Window {
             self.delete_files(files);
             return;
         }
-        let what = files::describe(&files);
-        self.run(Job::Trash(files), true, move |window, outcome| {
+        self.run(Job::Trash(files), true, |window, outcome| {
             if !outcome.untrashable.is_empty() {
                 window.offer_delete(outcome.untrashable);
-            } else if ops::can_undo() && !outcome.cancelled && outcome.errors.is_empty() {
-                let toast = adw::Toast::builder()
-                    .title(format!("Moved {what} to the Trash"))
-                    .button_label("Undo")
-                    .action_name("win.undo")
-                    .build();
-                window.undo_toast.replace(Some(toast.clone()));
-                window.toasts.add_toast(toast);
             }
         });
     }
@@ -1512,9 +1500,6 @@ impl Window {
         let Some(undo) = ops::take_undo() else {
             return;
         };
-        if let Some(toast) = self.undo_toast.take() {
-            toast.dismiss();
-        }
         let select = |window: &Rc<Self>, outcome: Outcome| window.select_created(&outcome);
         match undo {
             Undo::Untrash(files) => self.run(Job::Untrash(files), false, select),
