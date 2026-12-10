@@ -152,10 +152,11 @@ pub fn compare(a: &gio::FileInfo, b: &gio::FileInfo, by: SortBy, descending: boo
     }
     let names = || {
         let (a, b) = (name_key(a), name_key(b));
-        let order = a
-            .borrow::<glib::FilenameCollationKey>()
-            .cmp(&b.borrow::<glib::FilenameCollationKey>());
-        order
+        let (a, b) = (
+            a.borrow::<glib::FilenameCollationKey>(),
+            b.borrow::<glib::FilenameCollationKey>(),
+        );
+        a.cmp(&b)
     };
     let order = match by {
         SortBy::Name => Ordering::Equal,
