@@ -1,5 +1,5 @@
 //! A Nest window: the sidebar, a header with history buttons, the path bar and search,
-//! the folder or the apps, and a status line. It turns what the user asks for into file
+//! the folder or the apps. It turns what the user asks for into file
 //! operations and shows how they went.
 
 use std::cell::{Cell, RefCell};
@@ -51,8 +51,6 @@ pub struct Window {
     apps: Rc<Apps>,
     content: gtk::Stack,
     search: gtk::SearchEntry,
-    status: gtk::Label,
-    space: gtk::Label,
     banner: adw::Banner,
     progress: gtk::MenuButton,
     progress_list: gtk::Box,
@@ -208,8 +206,6 @@ impl Window {
                 .width_chars(16)
                 .max_width_chars(22)
                 .build();
-            let status = gtk::Label::builder().xalign(0.0).hexpand(true).build();
-            let space = gtk::Label::new(None);
             let pie = gtk::DrawingArea::builder()
                 .content_width(16)
                 .content_height(16)
@@ -240,8 +236,6 @@ impl Window {
                 apps,
                 content,
                 search,
-                status,
-                space,
                 banner,
                 progress,
                 progress_list,
@@ -310,11 +304,6 @@ impl Window {
         header.pack_end(&views);
         header.pack_end(&self.progress);
 
-        let status_bar = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-        status_bar.add_css_class("statusbar");
-        status_bar.append(&self.status);
-        status_bar.append(&self.space);
-
         // Shows once there is more than one tab.
         let tab_bar = adw::TabBar::builder()
             .view(&self.tab_view)
@@ -325,7 +314,6 @@ impl Window {
         content_view.add_top_bar(&tab_bar);
         content_view.add_top_bar(&self.banner);
         content_view.set_content(Some(&self.content));
-        content_view.add_bottom_bar(&status_bar);
 
         let split = adw::OverlaySplitView::builder()
             .sidebar(&sidebar_view)
@@ -410,7 +398,7 @@ impl Window {
                     Location::Applications => window.apps.search(&search.text()),
                     Location::Folder(_) => window.view().search(&search.text()),
                 }
-                window.update_status();
+                window.trash_changed();
             }
         });
         let weak = Rc::downgrade(self);
@@ -443,14 +431,6 @@ impl Window {
             gesture.set_state(gtk::EventSequenceState::Claimed);
         });
         self.window.add_controller(buttons);
-
-        let weak = Rc::downgrade(self);
-        let clipboard = self.window.clipboard();
-        clipboard.connect_changed(move |_| {
-            if let Some(window) = weak.upgrade() {
-                window.selection_changed();
-            }
-        });
 
         let weak = Rc::downgrade(self);
         ops::tasks().connect_changed(move || {
@@ -620,7 +600,7 @@ impl Window {
         }
     }
 
-    /// Brings the header, sidebar and status in line with the tab shown.
+    /// Brings the header and sidebar in line with the tab shown.
     fn tab_switched(self: &Rc<Self>) {
         let current = self.tab();
         // A search belongs to the tab it was typed in.
@@ -722,7 +702,7 @@ impl Window {
         }
     }
 
-    /// Shows the place of the tab shown in the header, sidebar and status.
+    /// Shows the place of the tab shown in the header and sidebar.
     fn chrome(self: &Rc<Self>) {
         let location = self.location();
         if !self.search.text().is_empty() {
@@ -735,7 +715,6 @@ impl Window {
             Location::Applications => {
                 self.content.set_visible_child_name("apps");
                 self.apps.search("");
-                self.space.set_text("");
                 self.can_write.set(false);
             }
             Location::Folder(folder) => {
@@ -745,7 +724,6 @@ impl Window {
         }
         self.trash_changed();
         self.update_history();
-        self.update_status();
         self.focus_items();
     }
 
@@ -786,10 +764,9 @@ impl Window {
         tab.monitor.replace(Some(monitor));
     }
 
-    /// Whether files can be added to the folder, and how much room is left.
+    /// Whether files can be added to the folder.
     fn check_folder(self: &Rc<Self>, folder: &gio::File) {
         self.can_write.set(false);
-        self.space.set_text("");
         let weak = Rc::downgrade(self);
         let folder = folder.clone();
         glib::spawn_future_local(async move {
@@ -801,16 +778,6 @@ impl Window {
                 )
                 .await
                 .is_ok_and(|info| info.boolean("access::can-write"));
-            let free = if places::in_trash(&folder) {
-                None
-            } else {
-                folder
-                    .query_filesystem_info_future("filesystem::free", glib::Priority::LOW)
-                    .await
-                    .ok()
-                    .filter(|info| info.has_attribute("filesystem::free"))
-                    .map(|info| info.attribute_uint64("filesystem::free"))
-            };
             let Some(window) = weak.upgrade() else {
                 return;
             };
@@ -820,11 +787,6 @@ impl Window {
                 .is_some_and(|shown| shown.equal(&folder))
             {
                 window.can_write.set(writable && !places::in_trash(&folder));
-                window.space.set_text(
-                    &free
-                        .map(|free| format!("{} available", glib::format_size(free)))
-                        .unwrap_or_default(),
-                );
             }
         });
     }
@@ -974,29 +936,6 @@ impl Window {
     }
 
     // What the window shows about itself.
-
-    pub fn update_status(&self) {
-        let text = match self.location() {
-            Location::Applications => count(self.apps.count(), "app", "apps"),
-            Location::Folder(_) if self.view().is_loading() && self.view().count() == 0 => {
-                "Loading…".into()
-            }
-            Location::Folder(_) => {
-                let selected = self.view().selection.selection().size();
-                if selected > 0 {
-                    format!("{selected} of {} selected", self.view().count())
-                } else {
-                    count(self.view().count(), "item", "items")
-                }
-            }
-        };
-        self.status.set_text(&text);
-        self.trash_changed();
-    }
-
-    pub fn selection_changed(&self) {
-        self.update_status();
-    }
 
     /// Shows the Trash's banner while it has something in it.
     pub fn trash_changed(&self) {
@@ -1990,10 +1929,6 @@ fn templates_menu() -> Option<gio::Menu> {
         (menu.n_items() > 0).then_some(menu)
     }
     folder_menu(&folder)
-}
-
-fn count(n: u32, one: &str, many: &str) -> String {
-    format!("{n} {}", if n == 1 { one } else { many })
 }
 
 fn icon_button(icon: &str, action: &str) -> gtk::Button {

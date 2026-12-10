@@ -293,7 +293,7 @@ impl View {
                 view.show_loaded();
                 view.update_page();
                 if let Some(window) = view.window() {
-                    window.update_status();
+                    window.trash_changed();
                 }
             }
         });
@@ -328,7 +328,7 @@ impl View {
                     });
                     view.update_page();
                     if let Some(window) = view.window() {
-                        window.update_status();
+                        window.trash_changed();
                     }
                 }
             });
@@ -344,9 +344,6 @@ impl View {
                     .map(|file| file.uri().into())
                     .collect();
                 view.kept.replace(selected);
-            }
-            if let Some(window) = view.window() {
-                window.selection_changed();
             }
         });
         for activatable in [

@@ -87,12 +87,6 @@ impl Apps {
                 window.launch_app(&app);
             }
         });
-        let weak = Rc::downgrade(self);
-        self.filtered.connect_items_changed(move |_, _, _, _| {
-            if let Some(window) = weak.upgrade().and_then(|apps| apps.window.upgrade()) {
-                window.update_status();
-            }
-        });
     }
 
     fn load(&self) {
@@ -108,10 +102,6 @@ impl Apps {
         self.words
             .replace(query.split_whitespace().map(str::to_lowercase).collect());
         self.filter.changed(gtk::FilterChange::Different);
-    }
-
-    pub fn count(&self) -> u32 {
-        self.filtered.n_items()
     }
 
     pub fn focus(&self) {
