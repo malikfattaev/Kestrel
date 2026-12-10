@@ -1,0 +1,12 @@
+# Build output
+/out/
+/work/
+*.iso
+*.img
+*.qcow2
+
+# Rust
+/shell/target/
+
+# macOS
+.DS_Store
