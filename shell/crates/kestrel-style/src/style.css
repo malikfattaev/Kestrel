@@ -56,9 +56,16 @@ popover.menu modelbutton {
   padding: 2px 10px;
 }
 
+/* GTK marks the first item selected as a menu opens, as it takes the keyboard focus: only
+   the pointer and keyboard navigation light an item up. */
+popover.menu modelbutton:selected {
+  background: none;
+  color: @kestrel_text;
+}
+
 button.menu-item:hover,
 popover.menu modelbutton:hover,
-popover.menu modelbutton:selected {
+popover.menu modelbutton:focus-visible {
   background: @kestrel_accent;
   color: @kestrel_on_accent;
 }
