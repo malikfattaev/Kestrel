@@ -1,6 +1,7 @@
 //! Icons for the files in the user's Desktop folder, on a grid that fills from the top-right
 //! corner like macOS. Icons can be dragged to any cell and keep their place, saved in the
-//! file's metadata. Double-click opens an item; right-click shows a context menu.
+//! file's metadata. Dragging on the empty desktop selects the icons inside a rectangle;
+//! Ctrl or Shift adds to the selection. Double-click opens; right-click shows a menu.
 
 use std::cell::{Cell, RefCell};
 use std::cmp::Reverse;
@@ -27,8 +28,10 @@ const SLOT_ATTRIBUTE: &str = "metadata::kestrel-desktop-slot";
 const ATTRIBUTES: &str = "standard::name,standard::display-name,standard::icon,\
     standard::is-hidden,standard::type,standard::size,standard::content-type,time::modified,\
     metadata::kestrel-desktop-slot";
-/// Pointer travel before pressing on an icon turns into dragging it.
+/// Pointer travel before pressing turns into dragging icons or a selection rectangle.
 const DRAG_THRESHOLD: f64 = 4.0;
+/// How long dropped or sorted icons take to glide into their cells.
+const GLIDE_MS: f64 = 180.0;
 
 /// Orders offered by the desktop's "Sort By" menu: (action target, menu label).
 const SORT_ORDERS: [(&str, &str); 4] = [
@@ -62,14 +65,25 @@ struct Item {
     file: DesktopFile,
     widget: GBox,
     slot: Cell<Option<Slot>>,
+    /// Set while the icon glides into its cell.
+    glide: RefCell<Option<gtk::TickCallbackId>>,
 }
 
-/// An icon being dragged.
-struct Drag {
-    index: usize,
-    /// Where the icon was when the drag started.
-    origin: (f64, f64),
-    moved: bool,
+/// What dragging with the primary button does.
+enum Pointer {
+    /// Moves the selected icons, each from where it was when the drag started. A press on
+    /// an icon that is not dragged selects just that icon.
+    Icons {
+        icons: Vec<(usize, (f64, f64))>,
+        pressed: usize,
+        moved: bool,
+    },
+    /// Selects the icons a rectangle from `start` touches, along with `kept`.
+    Band {
+        start: (f64, f64),
+        kept: HashSet<String>,
+        moved: bool,
+    },
 }
 
 struct Desktop {
@@ -80,10 +94,15 @@ struct Desktop {
     items: RefCell<Vec<Item>>,
     /// None until the desktop knows its size.
     grid: Cell<Option<Grid>>,
-    selected: RefCell<Option<String>>,
-    drag: RefCell<Option<Drag>>,
+    /// URIs of the selected files.
+    selected: RefCell<HashSet<String>>,
+    pointer: RefCell<Option<Pointer>>,
+    /// The selection rectangle.
+    band: GBox,
     desktop_menu: PopoverMenu,
+    /// For one selected item, and for several.
     item_menu: PopoverMenu,
+    items_menu: PopoverMenu,
     /// Keeps the folder monitor alive for as long as the desktop exists.
     monitor: RefCell<Option<gio::FileMonitor>>,
 }
@@ -122,19 +141,27 @@ impl Desktop {
         canvas.set_hexpand(true);
         canvas.set_vexpand(true);
 
+        let band = GBox::new(Orientation::Horizontal, 0);
+        band.add_css_class("rubberband");
+        band.set_can_target(false);
+        band.set_visible(false);
+        canvas.put(&band, 0.0, 0.0);
+
         let root = GBox::new(Orientation::Vertical, 0);
         root.append(&canvas);
 
         Rc::new(Self {
             dir: desktop_dir(),
             desktop_menu: menu_popover(&desktop_menu_model(), &root),
-            item_menu: menu_popover(&item_menu_model(), &root),
+            item_menu: menu_popover(&item_menu_model(true), &root),
+            items_menu: menu_popover(&item_menu_model(false), &root),
             root,
             canvas,
+            band,
             items: RefCell::new(Vec::new()),
             grid: Cell::new(None),
-            selected: RefCell::new(None),
-            drag: RefCell::new(None),
+            selected: RefCell::default(),
+            pointer: RefCell::new(None),
             monitor: RefCell::new(None),
         })
     }
@@ -152,23 +179,25 @@ impl Desktop {
         add("new-folder", Self::new_folder);
         add("open-desktop", |desktop| launch(&desktop.dir));
         add("open", |desktop| {
-            if let Some(file) = desktop.selected_file() {
+            for file in desktop.selected_files() {
                 launch(&file);
             }
         });
         add("rename", |desktop| {
-            if let Some(file) = desktop.selected_file() {
-                desktop.rename(file);
+            if let [file] = desktop.selected_files().as_slice() {
+                desktop.rename(file.clone());
             }
         });
         add("trash", |desktop| {
-            let Some(file) = desktop.selected_file() else {
-                return;
-            };
-            match file.trash(gio::Cancellable::NONE) {
-                Ok(()) => desktop.reload(),
-                Err(err) => eprintln!("kestrel-desktop: cannot move to trash: {err}"),
+            for file in desktop.selected_files() {
+                if let Err(err) = file.trash(gio::Cancellable::NONE) {
+                    eprintln!(
+                        "kestrel-desktop: cannot move {} to trash: {err}",
+                        file.uri()
+                    );
+                }
             }
+            desktop.reload();
         });
 
         let sort = gio::SimpleAction::new("sort-by", Some(glib::VariantTy::STRING));
@@ -230,15 +259,18 @@ impl Desktop {
                 return;
             }
         }
+        // The icons being dragged are about to be replaced.
+        self.pointer.replace(None);
+        self.band.set_visible(false);
         for item in self.items.borrow().iter() {
             self.canvas.remove(&item.widget);
         }
-        let selected = self.selected.borrow().clone();
+        let mut selected = self.selected.take();
         let items: Vec<Item> = files
             .into_iter()
             .map(|file| {
                 let widget = item_widget(&file);
-                if selected.as_deref() == Some(file.uri.as_str()) {
+                if selected.contains(&file.uri) {
                     widget.add_css_class("selected");
                 }
                 // Shown once placed on the grid.
@@ -248,15 +280,12 @@ impl Desktop {
                     file,
                     widget,
                     slot: Cell::new(None),
+                    glide: RefCell::default(),
                 }
             })
             .collect();
-        if !items
-            .iter()
-            .any(|item| selected.as_deref() == Some(item.file.uri.as_str()))
-        {
-            self.selected.replace(None);
-        }
+        selected.retain(|uri| items.iter().any(|item| item.file.uri == *uri));
+        self.selected.replace(selected);
         *self.items.borrow_mut() = items;
         self.place_all();
     }
@@ -273,7 +302,7 @@ impl Desktop {
         for item in items.iter() {
             match item.file.saved_slot {
                 Some(slot) if grid.contains(slot) && taken.insert(slot) => {
-                    self.put(item, slot, grid);
+                    self.put(item, slot, grid, false);
                 }
                 _ => unplaced.push(item),
             }
@@ -284,7 +313,7 @@ impl Desktop {
             let Some(slot) = free.next().or_else(|| grid.slots().last()) else {
                 continue;
             };
-            self.put(item, slot, grid);
+            self.put(item, slot, grid, false);
             // Keep the place of icons that never had one, so later files do not move them.
             // An icon off a smaller screen keeps its saved cell for when it fits again.
             if item.file.saved_slot.is_none() {
@@ -293,11 +322,41 @@ impl Desktop {
         }
     }
 
-    fn put(&self, item: &Item, slot: Slot, grid: Grid) {
+    /// Puts an icon in a cell; with `glide`, it moves there smoothly from where it is.
+    fn put(&self, item: &Item, slot: Slot, grid: Grid, glide: bool) {
         item.slot.set(Some(slot));
-        let (x, y) = grid.origin(slot);
-        self.canvas.move_(&item.widget, x, y);
+        if let Some(running) = item.glide.take() {
+            running.remove();
+        }
+        let to = grid.origin(slot);
         item.widget.set_visible(true);
+        if !glide {
+            self.canvas.move_(&item.widget, to.0, to.1);
+            return;
+        }
+        let from = self.canvas.child_position(&item.widget);
+        let started = Cell::new(None);
+        let running = item.widget.add_tick_callback(move |widget, clock| {
+            let now = clock.frame_time() as f64 / 1000.0;
+            let start = started.get().unwrap_or(now);
+            started.set(Some(start));
+            let t = ((now - start) / GLIDE_MS).min(1.0);
+            // Ease out: fast at first, settling gently into the cell.
+            let eased = 1.0 - (1.0 - t).powi(3);
+            if let Some(canvas) = widget.parent().and_downcast::<Fixed>() {
+                canvas.move_(
+                    widget,
+                    from.0 + (to.0 - from.0) * eased,
+                    from.1 + (to.1 - from.1) * eased,
+                );
+            }
+            if t < 1.0 {
+                glib::ControlFlow::Continue
+            } else {
+                glib::ControlFlow::Break
+            }
+        });
+        item.glide.replace(Some(running));
     }
 
     /// Lays the icons out again whenever the desktop surface changes size.
@@ -342,7 +401,7 @@ impl Desktop {
         let items = self.items.borrow();
         for (file, slot) in files.iter().zip(grid.slots()) {
             if let Some(item) = items.iter().find(|item| item.file.uri == file.uri) {
-                self.put(item, slot, grid);
+                self.put(item, slot, grid, true);
                 save_slot(&item.file.file, slot);
             }
         }
@@ -382,11 +441,15 @@ impl Desktop {
                     return;
                 }
                 gesture.set_state(EventSequenceState::Claimed);
+                // Right-clicking a selected icon keeps the selection, as on macOS.
                 let hit = desktop.item_at(x, y);
-                desktop.select(hit);
-                let menu = match hit {
-                    Some(_) => &desktop.item_menu,
-                    None => &desktop.desktop_menu,
+                if !hit.is_some_and(|index| desktop.is_selected(index)) {
+                    desktop.select_only(hit);
+                }
+                let menu = match (hit, desktop.selected.borrow().len()) {
+                    (None, _) => &desktop.desktop_menu,
+                    (Some(_), 1) => &desktop.item_menu,
+                    (Some(_), _) => &desktop.items_menu,
                 };
                 show_at(menu, x, y);
             }
@@ -401,20 +464,14 @@ impl Desktop {
             #[weak(rename_to = desktop)]
             self,
             move |_, presses, x, y| {
-                if desktop.menu_open() || desktop.is_editing_at(x, y) {
-                    return;
-                }
-                // Clicking away from a name being edited finishes the edit, which may rename
-                // and reload the icons; look up what was clicked afterwards.
-                if let Some(window) = desktop.root.root() {
-                    window.set_focus(None::<&gtk::Widget>);
-                }
-                let hit = desktop.item_at(x, y);
-                desktop.select(hit);
                 if presses == 2
-                    && let Some(file) = desktop.selected_file()
+                    && !desktop.menu_open()
+                    && !desktop.is_editing_at(x, y)
+                    && desktop.item_at(x, y).is_some()
                 {
-                    launch(&file);
+                    for file in desktop.selected_files() {
+                        launch(&file);
+                    }
                 }
             }
         ));
@@ -427,7 +484,7 @@ impl Desktop {
         drag.connect_drag_begin(glib::clone!(
             #[weak(rename_to = desktop)]
             self,
-            move |_, x, y| desktop.drag_begin(x, y)
+            move |gesture, x, y| desktop.press(x, y, gesture.current_event_state())
         ));
         drag.connect_drag_update(glib::clone!(
             #[weak(rename_to = desktop)]
@@ -442,89 +499,198 @@ impl Desktop {
         self.root.add_controller(drag);
     }
 
-    fn drag_begin(&self, x: f64, y: f64) {
-        let drag = match (self.item_at(x, y), self.grid.get()) {
-            (Some(index), Some(grid)) if !self.menu_open() && !self.is_editing_at(x, y) => {
-                self.items.borrow()[index].slot.get().map(|slot| Drag {
-                    index,
-                    origin: grid.origin(slot),
+    /// A primary press: selects, and gets ready to move the selected icons or to draw a
+    /// selection rectangle.
+    fn press(&self, x: f64, y: f64, modifiers: gdk::ModifierType) {
+        self.pointer.replace(None);
+        if self.menu_open() || self.is_editing_at(x, y) {
+            return;
+        }
+        // Pressing away from a name being edited finishes the edit, which may rename and
+        // reload the icons; look up what was pressed afterwards.
+        if let Some(window) = self.root.root() {
+            window.set_focus(None::<&gtk::Widget>);
+        }
+        let adding =
+            modifiers.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK);
+        let pointer = match self.item_at(x, y) {
+            Some(index) if adding => {
+                self.toggle(index);
+                None
+            }
+            Some(index) => {
+                if !self.is_selected(index) {
+                    self.select_only(Some(index));
+                }
+                let selected = self.selected.borrow();
+                let icons = self
+                    .items
+                    .borrow()
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, item)| selected.contains(&item.file.uri))
+                    .map(|(i, item)| {
+                        // Caught mid-glide, an icon moves on from where it is.
+                        if let Some(running) = item.glide.take() {
+                            running.remove();
+                        }
+                        (i, self.canvas.child_position(&item.widget))
+                    })
+                    .collect();
+                Some(Pointer::Icons {
+                    icons,
+                    pressed: index,
                     moved: false,
                 })
             }
-            _ => None,
+            None => {
+                let kept = if adding {
+                    self.selected.borrow().clone()
+                } else {
+                    self.select_only(None);
+                    HashSet::new()
+                };
+                Some(Pointer::Band {
+                    start: (x, y),
+                    kept,
+                    moved: false,
+                })
+            }
         };
-        self.drag.replace(drag);
+        self.pointer.replace(pointer);
     }
 
     fn drag_update(&self, dx: f64, dy: f64) {
-        let mut drag = self.drag.borrow_mut();
-        let Some(drag) = drag.as_mut() else {
-            return;
-        };
-        if !drag.moved && dx.hypot(dy) < DRAG_THRESHOLD {
-            return;
-        }
+        let mut pointer = self.pointer.borrow_mut();
         let items = self.items.borrow();
-        let widget = &items[drag.index].widget;
-        if !drag.moved {
-            drag.moved = true;
-            // Above the other icons while it moves.
-            widget.insert_before(&self.canvas, None::<&gtk::Widget>);
+        match pointer.as_mut() {
+            Some(Pointer::Icons { icons, moved, .. }) => {
+                if !*moved {
+                    if dx.hypot(dy) < DRAG_THRESHOLD {
+                        return;
+                    }
+                    *moved = true;
+                    // Above the other icons while they move.
+                    for (index, _) in icons.iter() {
+                        items[*index]
+                            .widget
+                            .insert_before(&self.canvas, None::<&gtk::Widget>);
+                    }
+                }
+                for (index, (x, y)) in icons.iter() {
+                    self.canvas.move_(&items[*index].widget, x + dx, y + dy);
+                }
+            }
+            Some(Pointer::Band { start, kept, moved }) => {
+                if !*moved {
+                    if dx.hypot(dy) < DRAG_THRESHOLD {
+                        return;
+                    }
+                    *moved = true;
+                    self.band.insert_before(&self.canvas, None::<&gtk::Widget>);
+                    self.band.set_visible(true);
+                }
+                let rect = graphene::Rect::new(
+                    (start.0 + dx.min(0.0)) as f32,
+                    (start.1 + dy.min(0.0)) as f32,
+                    dx.abs() as f32,
+                    dy.abs() as f32,
+                );
+                self.canvas
+                    .move_(&self.band, f64::from(rect.x()), f64::from(rect.y()));
+                self.band.set_size_request(dx.abs() as i32, dy.abs() as i32);
+                let mut selection = kept.clone();
+                for item in items.iter() {
+                    if self.touches(item, &rect) {
+                        selection.insert(item.file.uri.clone());
+                    }
+                }
+                drop(items);
+                self.set_selection(selection);
+            }
+            None => {}
         }
-        self.canvas
-            .move_(widget, drag.origin.0 + dx, drag.origin.1 + dy);
     }
 
-    /// Drops the icon into the cell under its center, or the nearest free one.
     fn drag_end(&self, dx: f64, dy: f64) {
-        let Some(drag) = self.drag.take() else {
-            return;
-        };
+        match self.pointer.take() {
+            Some(Pointer::Icons {
+                icons, moved: true, ..
+            }) => self.drop_icons(&icons, dx, dy),
+            // A click on one of several selected icons selects just that one.
+            Some(Pointer::Icons { pressed, .. }) => self.select_only(Some(pressed)),
+            Some(Pointer::Band { .. }) => self.band.set_visible(false),
+            None => {}
+        }
+    }
+
+    /// Drops each moved icon into the cell under its center, or the nearest free one, and
+    /// lets it glide there.
+    fn drop_icons(&self, icons: &[(usize, (f64, f64))], dx: f64, dy: f64) {
         let Some(grid) = self.grid.get() else {
             return;
         };
-        if !drag.moved {
-            return;
-        }
         let items = self.items.borrow();
-        let item = &items[drag.index];
-        let center_x = drag.origin.0 + dx + f64::from(CELL_WIDTH) / 2.0;
-        let center_y = drag.origin.1 + dy + f64::from(CELL_HEIGHT) / 2.0;
-        let target = grid.slot_at(center_x, center_y);
-        let taken: HashSet<Slot> = items
+        let moving: HashSet<usize> = icons.iter().map(|(index, _)| *index).collect();
+        let mut taken: HashSet<Slot> = items
             .iter()
             .enumerate()
-            .filter(|(index, _)| *index != drag.index)
-            .filter_map(|(_, other)| other.slot.get())
+            .filter(|(index, _)| !moving.contains(index))
+            .filter_map(|(_, item)| item.slot.get())
             .collect();
-        let slot = if taken.contains(&target) {
-            grid.nearest_free(target, &taken)
-        } else {
-            Some(target)
-        };
-        let Some(slot) = slot.or(item.slot.get()) else {
-            return;
-        };
-        self.put(item, slot, grid);
-        save_slot(&item.file.file, slot);
+        for (index, (x, y)) in icons {
+            let item = &items[*index];
+            let target = grid.slot_at(
+                x + dx + f64::from(CELL_WIDTH) / 2.0,
+                y + dy + f64::from(CELL_HEIGHT) / 2.0,
+            );
+            let slot = if taken.contains(&target) {
+                grid.nearest_free(target, &taken)
+            } else {
+                Some(target)
+            };
+            let Some(slot) = slot.or(item.slot.get()) else {
+                continue;
+            };
+            taken.insert(slot);
+            self.put(item, slot, grid, true);
+            save_slot(&item.file.file, slot);
+        }
+    }
+
+    /// Where an icon takes clicks and selection: its image and its name.
+    fn hit_areas(&self, item: &Item) -> Vec<graphene::Rect> {
+        if !item.widget.is_visible() {
+            return Vec::new();
+        }
+        std::iter::successors(item.widget.first_child(), |child| child.next_sibling())
+            .filter(|child| child.is_visible())
+            .filter_map(|child| child.compute_bounds(&self.root))
+            .collect()
     }
 
     /// The icon under a point given in the desktop's coordinates.
     fn item_at(&self, x: f64, y: f64) -> Option<usize> {
         let point = graphene::Point::new(x as f32, y as f32);
         self.items.borrow().iter().rposition(|item| {
-            item.widget.is_visible()
-                && item
-                    .widget
-                    .compute_bounds(&self.root)
-                    .is_some_and(|bounds| bounds.contains_point(&point))
+            self.hit_areas(item)
+                .iter()
+                .any(|area| area.contains_point(&point))
         })
+    }
+
+    fn touches(&self, item: &Item, rect: &graphene::Rect) -> bool {
+        self.hit_areas(item)
+            .iter()
+            .any(|area| area.intersection(rect).is_some())
     }
 
     /// Clicks in an open context menu also pass through the desktop, the menu's parent;
     /// they belong to the menu.
     fn menu_open(&self) -> bool {
-        self.desktop_menu.is_visible() || self.item_menu.is_visible()
+        self.desktop_menu.is_visible()
+            || self.item_menu.is_visible()
+            || self.items_menu.is_visible()
     }
 
     /// Whether the point is on an icon whose name is being edited.
@@ -533,27 +699,53 @@ impl Desktop {
             .is_some_and(|index| self.items.borrow()[index].widget.focus_child().is_some())
     }
 
-    fn select(&self, index: Option<usize>) {
-        let items = self.items.borrow();
-        for (i, item) in items.iter().enumerate() {
-            if Some(i) == index {
+    fn set_selection(&self, selection: HashSet<String>) {
+        for item in self.items.borrow().iter() {
+            if selection.contains(&item.file.uri) {
                 item.widget.add_css_class("selected");
             } else {
                 item.widget.remove_css_class("selected");
             }
         }
-        self.selected
-            .replace(index.map(|index| items[index].file.uri.clone()));
+        self.selected.replace(selection);
     }
 
-    fn selected_file(&self) -> Option<gio::File> {
+    fn select_only(&self, index: Option<usize>) {
+        let uri = index.and_then(|index| Some(self.items.borrow().get(index)?.file.uri.clone()));
+        self.set_selection(uri.into_iter().collect());
+    }
+
+    fn toggle(&self, index: usize) {
+        let Some(uri) = self
+            .items
+            .borrow()
+            .get(index)
+            .map(|item| item.file.uri.clone())
+        else {
+            return;
+        };
+        let mut selection = self.selected.borrow().clone();
+        if !selection.remove(&uri) {
+            selection.insert(uri);
+        }
+        self.set_selection(selection);
+    }
+
+    fn is_selected(&self, index: usize) -> bool {
+        self.items
+            .borrow()
+            .get(index)
+            .is_some_and(|item| self.selected.borrow().contains(&item.file.uri))
+    }
+
+    fn selected_files(&self) -> Vec<gio::File> {
         let selected = self.selected.borrow();
-        let uri = selected.as_deref()?;
         self.items
             .borrow()
             .iter()
-            .find(|item| item.file.uri == uri)
+            .filter(|item| selected.contains(&item.file.uri))
             .map(|item| item.file.file.clone())
+            .collect()
     }
 
     fn index_of(&self, file: &gio::File) -> Option<usize> {
@@ -600,7 +792,7 @@ impl Desktop {
         let Some(label) = content.last_child().and_downcast::<Label>() else {
             return;
         };
-        self.select(Some(index));
+        self.select_only(Some(index));
 
         // As wide as a name label, so the icon keeps its cell while editing.
         let entry = Entry::builder()
@@ -636,12 +828,12 @@ impl Desktop {
                 match file.set_display_name(&name, gio::Cancellable::NONE) {
                     Ok(renamed) => {
                         // Clicking away to finish the edit clears the selection.
-                        let keep_selected = desktop.selected.borrow().is_some();
+                        let keep_selected = !desktop.selected.borrow().is_empty();
                         editing.set(false);
                         stop_editing(&entry, &label);
                         desktop.reload();
                         if keep_selected {
-                            desktop.select(desktop.index_of(&renamed));
+                            desktop.select_only(desktop.index_of(&renamed));
                         }
                     }
                     Err(err) => {
@@ -792,11 +984,14 @@ fn desktop_menu_model() -> gio::Menu {
     menu
 }
 
-fn item_menu_model() -> gio::Menu {
+/// The menu for the selected items; renaming is offered for a single item.
+fn item_menu_model(single: bool) -> gio::Menu {
     let menu = gio::Menu::new();
     menu.append(Some("Open"), Some("desktop.open"));
     let section = gio::Menu::new();
-    section.append(Some("Rename…"), Some("desktop.rename"));
+    if single {
+        section.append(Some("Rename…"), Some("desktop.rename"));
+    }
     section.append(Some("Move to Trash"), Some("desktop.trash"));
     menu.append_section(None, &section);
     menu
