@@ -414,7 +414,12 @@ impl View {
         if self.searching.get()
             && let Some(window) = self.window.upgrade()
         {
+            // The results go and come back: the keyboard stays with them.
+            let focused = self.widget.focus_child().is_some();
             self.search(&window.search_text());
+            if focused {
+                self.focus();
+            }
         }
     }
 

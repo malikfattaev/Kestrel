@@ -400,6 +400,20 @@ impl Window {
         // The window keeps itself alive until closed.
         let strong = RefCell::new(Some(Rc::clone(self)));
         self.window.connect_close_request(move |_| {
+        // The keys that act on items work from inside the window only, so it is never left
+        // with nothing focused, as it is when the focused item goes away.
+        let weak = Rc::downgrade(self);
+        self.window.connect_focus_widget_notify(move |_| {
+            let weak = weak.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(window) = weak.upgrade()
+                    && GtkWindowExt::focus(&window.window).is_none()
+                {
+                    window.focus_items();
+                }
+            });
+        });
+
             if let Some(window) = strong.take() {
                 window.save_state();
                 window.view.close();
