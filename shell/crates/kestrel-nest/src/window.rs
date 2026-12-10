@@ -47,7 +47,8 @@ pub struct Window {
     toasts: adw::ToastOverlay,
     sidebar: Rc<Sidebar>,
     path: Rc<PathBar>,
-    view: Rc<View>,
+    tab_view: adw::TabView,
+    tabs: RefCell<Vec<Rc<Tab>>>,
     apps: Rc<Apps>,
     content: gtk::Stack,
     search: gtk::SearchEntry,
@@ -58,20 +59,26 @@ pub struct Window {
     progress_list: gtk::Box,
     progress_rows: RefCell<Vec<(Rc<ops::Task>, gtk::ProgressBar, gtk::Label)>>,
     pie: gtk::DrawingArea,
-    location: RefCell<Location>,
-    back: RefCell<Vec<Location>>,
-    forward: RefCell<Vec<Location>>,
-    folder_monitor: RefCell<Option<gio::FileMonitor>>,
     can_write: Cell<bool>,
     ticking: Cell<bool>,
     /// The offer to undo the last move to the Trash, while it shows.
     undo_toast: RefCell<Option<adw::Toast>>,
 }
 
+/// What each tab has of its own: its items, the place it shows and where it has been.
+struct Tab {
+    view: Rc<View>,
+    page: adw::TabPage,
+    location: RefCell<Location>,
+    back: RefCell<Vec<Location>>,
+    forward: RefCell<Vec<Location>>,
+    /// Watches the folder shown, to leave it once it is gone.
+    monitor: RefCell<Option<gio::FileMonitor>>,
+}
+
 /// Opens a window showing a folder.
 pub fn open_folder(app: &adw::Application, folder: &gio::File) -> Rc<Window> {
-    let window = Window::new(app);
-    window.show(Location::Folder(folder.clone()));
+    let window = Window::new(app, Location::Folder(folder.clone()));
     window.window.present();
     window
 }
@@ -79,8 +86,7 @@ pub fn open_folder(app: &adw::Application, folder: &gio::File) -> Rc<Window> {
 /// Opens a window for each folder.
 pub fn open_folders(app: &adw::Application, folders: &[gio::File], startup: &str) {
     for folder in folders {
-        let window = Window::new(app);
-        window.show(Location::Folder(folder.clone()));
+        let window = Window::new(app, Location::Folder(folder.clone()));
         present(&window, startup);
     }
 }
@@ -99,9 +105,8 @@ pub fn reveal(app: &adw::Application, items: &[gio::File], startup: &str) {
         }
     }
     for (folder, files) in groups {
-        let window = Window::new(app);
-        window.show(Location::Folder(folder));
-        window.view.select_files(files);
+        let window = Window::new(app, Location::Folder(folder));
+        window.view().select_files(files);
         present(&window, startup);
     }
 }
@@ -161,7 +166,7 @@ fn present(window: &Window, startup: &str) {
 }
 
 impl Window {
-    pub fn new(app: &adw::Application) -> Rc<Self> {
+    pub fn new(app: &adw::Application, location: Location) -> Rc<Self> {
         let settings = gio::Settings::new(SCHEMA);
         let window = adw::ApplicationWindow::builder()
             .application(app)
@@ -176,7 +181,7 @@ impl Window {
         let this = Rc::new_cyclic(|this: &Weak<Self>| {
             let sidebar = Sidebar::new(this.clone());
             let path = PathBar::new(this.clone());
-            let view = View::new(this.clone(), &settings);
+            let tab_view = adw::TabView::new();
             let apps = Apps::new(this.clone());
             let search = gtk::SearchEntry::builder()
                 .placeholder_text("Search")
@@ -202,7 +207,7 @@ impl Window {
                 .action_name("win.empty-trash")
                 .build();
             let content = gtk::Stack::new();
-            content.add_named(&view.widget, Some("files"));
+            content.add_named(&tab_view, Some("files"));
             content.add_named(&apps.widget, Some("apps"));
             Self {
                 window,
@@ -210,7 +215,8 @@ impl Window {
                 toasts: adw::ToastOverlay::new(),
                 sidebar,
                 path,
-                view,
+                tab_view,
+                tabs: RefCell::default(),
                 apps,
                 content,
                 search,
@@ -221,10 +227,6 @@ impl Window {
                 progress_list,
                 progress_rows: RefCell::default(),
                 pie,
-                location: RefCell::new(Location::Folder(places::home())),
-                back: RefCell::default(),
-                forward: RefCell::default(),
-                folder_monitor: RefCell::default(),
                 can_write: Cell::new(false),
                 ticking: Cell::new(false),
                 undo_toast: RefCell::default(),
@@ -232,9 +234,9 @@ impl Window {
         });
         this.build();
         this.add_actions();
-        this.view.connect(&this.settings);
         this.apps.connect();
         this.connect();
+        this.add_tab(location, true);
         this
     }
 
@@ -290,8 +292,14 @@ impl Window {
         status_bar.append(&self.status);
         status_bar.append(&self.space);
 
+        // Shows once there is more than one tab.
+        let tab_bar = adw::TabBar::builder()
+            .view(&self.tab_view)
+            .autohide(true)
+            .build();
         let content_view = adw::ToolbarView::new();
         content_view.add_top_bar(&header);
+        content_view.add_top_bar(&tab_bar);
         content_view.add_top_bar(&self.banner);
         content_view.set_content(Some(&self.content));
         content_view.add_bottom_bar(&status_bar);
@@ -327,27 +335,42 @@ impl Window {
         self.toasts.set_child(Some(&split));
         self.window.set_content(Some(&self.toasts));
 
-        let shortcuts = gtk::ShortcutController::new();
-        for (keys, action) in ITEM_KEYS {
-            shortcuts.add_shortcut(gtk::Shortcut::new(
-                gtk::ShortcutTrigger::parse_string(keys),
-                Some(gtk::NamedAction::new(action)),
-            ));
-        }
-        self.view.widget.add_controller(shortcuts);
-
         self.pie.set_draw_func(draw_pie);
     }
 
     fn connect(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.tab_view.connect_selected_page_notify(move |_| {
+            if let Some(window) = weak.upgrade()
+                && !window.tabs.borrow().is_empty()
+            {
+                window.tab_switched();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.tab_view.connect_close_page(move |tab_view, page| {
+            let Some(window) = weak.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            // The last tab goes with its window.
+            if tab_view.n_pages() == 1 {
+                tab_view.close_page_finish(page, false);
+                window.window.close();
+            } else {
+                window.close_tab(page);
+                tab_view.close_page_finish(page, true);
+            }
+            glib::Propagation::Stop
+        });
+
         // The search field takes typing from anywhere in the window.
         self.search.set_key_capture_widget(Some(&self.window));
         let weak = Rc::downgrade(self);
         self.search.connect_search_changed(move |search| {
             if let Some(window) = weak.upgrade() {
-                match &*window.location.borrow() {
+                match window.location() {
                     Location::Applications => window.apps.search(&search.text()),
-                    Location::Folder(_) => window.view.search(&search.text()),
+                    Location::Folder(_) => window.view().search(&search.text()),
                 }
                 window.update_status();
             }
@@ -419,10 +442,10 @@ impl Window {
         self.window.connect_close_request(move |_| {
             if let Some(window) = strong.take() {
                 window.save_state();
-                window.view.close();
                 window.sidebar.close();
-                if let Some(monitor) = window.folder_monitor.take() {
-                    monitor.cancel();
+                let pages: Vec<_> = window.tabs.borrow().iter().map(|tab| tab.page.clone()).collect();
+                for page in pages {
+                    window.close_tab(&page);
                 }
             }
             glib::Propagation::Proceed
@@ -439,12 +462,27 @@ impl Window {
         }
     }
 
+    /// The tab shown.
+    fn tab(&self) -> Rc<Tab> {
+        let tabs = self.tabs.borrow();
+        let selected = self.tab_view.selected_page();
+        tabs.iter()
+            .find(|tab| Some(&tab.page) == selected.as_ref())
+            .or(tabs.first())
+            .cloned()
+            .expect("a window has a tab")
+    }
+
+    fn is_current(&self, tab: &Rc<Tab>) -> bool {
+        Rc::ptr_eq(tab, &self.tab())
+    }
+
     pub fn view(&self) -> Rc<View> {
-        Rc::clone(&self.view)
+        Rc::clone(&self.tab().view)
     }
 
     pub fn location(&self) -> Location {
-        self.location.borrow().clone()
+        self.tab().location.borrow().clone()
     }
 
     pub fn search_text(&self) -> String {
@@ -452,42 +490,116 @@ impl Window {
     }
 
     fn focus_items(&self) {
-        match &*self.location.borrow() {
+        match self.location() {
             Location::Applications => self.apps.focus(),
-            Location::Folder(_) => self.view.focus(),
+            Location::Folder(_) => self.view().focus(),
+        }
+    }
+
+    // Tabs.
+
+    /// Opens a tab after the one shown, showing it at once if `select`.
+    fn add_tab(self: &Rc<Self>, location: Location, select: bool) -> Rc<Tab> {
+        let view = View::new(Rc::downgrade(self), &self.settings);
+        let shortcuts = gtk::ShortcutController::new();
+        for (keys, action) in ITEM_KEYS {
+            shortcuts.add_shortcut(gtk::Shortcut::new(
+                gtk::ShortcutTrigger::parse_string(keys),
+                Some(gtk::NamedAction::new(action)),
+            ));
+        }
+        view.widget.add_controller(shortcuts);
+        let page = match self.tab_view.selected_page() {
+            Some(after) => self.tab_view.add_page(&view.widget, Some(&after)),
+            None => self.tab_view.append(&view.widget),
+        };
+        let tab = Rc::new(Tab {
+            view: Rc::clone(&view),
+            page,
+            location: RefCell::new(location.clone()),
+            back: RefCell::default(),
+            forward: RefCell::default(),
+            monitor: RefCell::default(),
+        });
+        self.tabs.borrow_mut().push(Rc::clone(&tab));
+        view.connect(&self.settings);
+        self.show_in(&tab, location);
+        if select {
+            self.tab_view.set_selected_page(&tab.page);
+        }
+        tab
+    }
+
+    /// Opens folders in new tabs.
+    pub fn open_tabs(self: &Rc<Self>, folders: &[gio::File], select: bool) {
+        for folder in folders {
+            self.add_tab(Location::Folder(folder.clone()), select);
+        }
+    }
+
+    /// Brings the header, sidebar and status in line with the tab shown.
+    fn tab_switched(self: &Rc<Self>) {
+        let current = self.tab();
+        // A search belongs to the tab it was typed in.
+        for tab in self.tabs.borrow().iter() {
+            if !Rc::ptr_eq(tab, &current) && tab.view.is_searching() {
+                tab.view.search("");
+            }
+        }
+        self.chrome();
+    }
+
+    fn close_tab(self: &Rc<Self>, page: &adw::TabPage) {
+        let tab = {
+            let mut tabs = self.tabs.borrow_mut();
+            let Some(index) = tabs.iter().position(|tab| &tab.page == page) else {
+                return;
+            };
+            tabs.remove(index)
+        };
+        tab.view.close();
+        if let Some(monitor) = tab.monitor.take() {
+            monitor.cancel();
         }
     }
 
     // Navigation.
 
     pub fn go(self: &Rc<Self>, location: Location) {
-        if *self.location.borrow() == location {
-            self.search.set_text("");
+        self.go_in(&self.tab(), location);
+    }
+
+    fn go_in(self: &Rc<Self>, tab: &Rc<Tab>, location: Location) {
+        if *tab.location.borrow() == location {
+            if self.is_current(tab) {
+                self.search.set_text("");
+            }
             return;
         }
-        let previous = self.location.replace(location.clone());
-        self.back.borrow_mut().push(previous.clone());
-        self.forward.borrow_mut().clear();
-        self.location.replace(previous);
-        self.show(location);
+        let previous = tab.location.borrow().clone();
+        tab.back.borrow_mut().push(previous);
+        tab.forward.borrow_mut().clear();
+        self.show_in(tab, location);
     }
 
     fn go_back(self: &Rc<Self>) {
-        let Some(location) = self.back.borrow_mut().pop() else {
+        let tab = self.tab();
+        let Some(location) = tab.back.borrow_mut().pop() else {
             return;
         };
         let left = self.location();
-        self.forward.borrow_mut().push(left.clone());
-        self.show(location);
+        tab.forward.borrow_mut().push(left.clone());
+        self.show_in(&tab, location);
         self.select_child(&left);
     }
 
     fn go_forward(self: &Rc<Self>) {
-        let Some(location) = self.forward.borrow_mut().pop() else {
+        let tab = self.tab();
+        let Some(location) = tab.forward.borrow_mut().pop() else {
             return;
         };
-        self.back.borrow_mut().push(self.location());
-        self.show(location);
+        tab.back.borrow_mut().push(self.location());
+        self.show_in(&tab, location);
     }
 
     fn go_up(self: &Rc<Self>) {
@@ -505,22 +617,40 @@ impl Window {
         if let (Some(left), Some(shown)) = (left.folder(), self.location().folder().cloned())
             && left.parent().is_some_and(|parent| parent.equal(&shown))
         {
-            self.view.select_files(vec![left.clone()]);
+            self.view().select_files(vec![left.clone()]);
         }
     }
 
-    /// Shows a place without touching the history.
-    fn show(self: &Rc<Self>, location: Location) {
-        self.location.replace(location.clone());
+    /// Shows a place in a tab without touching its history.
+    fn show_in(self: &Rc<Self>, tab: &Rc<Tab>, location: Location) {
+        tab.location.replace(location.clone());
+        tab.page.set_title(&location.title());
+        let icon = match &location {
+            Location::Applications => "view-app-grid-symbolic",
+            Location::Folder(folder) => places::icon(folder),
+        };
+        tab.page.set_icon(Some(&gio::ThemedIcon::new(icon)));
+        if let Some(monitor) = tab.monitor.take() {
+            monitor.cancel();
+        }
+        if let Location::Folder(folder) = &location {
+            tab.view.show(folder);
+            self.watch(tab, folder);
+        }
+        if self.is_current(tab) {
+            self.chrome();
+        }
+    }
+
+    /// Shows the place of the tab shown in the header, sidebar and status.
+    fn chrome(self: &Rc<Self>) {
+        let location = self.location();
         if !self.search.text().is_empty() {
             self.search.set_text("");
         }
         self.window.set_title(Some(&location.title()));
         self.sidebar.select(&location);
         self.path.set_location(&location);
-        if let Some(monitor) = self.folder_monitor.take() {
-            monitor.cancel();
-        }
         match &location {
             Location::Applications => {
                 self.content.set_visible_child_name("apps");
@@ -530,8 +660,6 @@ impl Window {
             }
             Location::Folder(folder) => {
                 self.content.set_visible_child_name("files");
-                self.view.show(folder);
-                self.watch(folder);
                 self.check_folder(folder);
             }
         }
@@ -542,13 +670,14 @@ impl Window {
     }
 
     /// Leaves a folder that is deleted or unmounted for the nearest one still there.
-    fn watch(self: &Rc<Self>, folder: &gio::File) {
+    fn watch(self: &Rc<Self>, tab: &Rc<Tab>, folder: &gio::File) {
         let Ok(monitor) =
             folder.monitor(gio::FileMonitorFlags::WATCH_MOUNTS, gio::Cancellable::NONE)
         else {
             return;
         };
         let weak = Rc::downgrade(self);
+        let weak_tab = Rc::downgrade(tab);
         monitor.connect_changed(move |_, file, _, event| {
             let gone = matches!(
                 event,
@@ -556,10 +685,10 @@ impl Window {
                     | gio::FileMonitorEvent::Unmounted
                     | gio::FileMonitorEvent::MovedOut
             );
-            let Some(window) = weak.upgrade() else {
+            let (Some(window), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) else {
                 return;
             };
-            let shown = window.location().folder().cloned();
+            let shown = tab.location.borrow().folder().cloned();
             if gone && shown.is_some_and(|shown| shown.equal(file)) {
                 let mut folder = file.clone();
                 while !folder.query_exists(gio::Cancellable::NONE) {
@@ -571,10 +700,10 @@ impl Window {
                         }
                     }
                 }
-                window.go(Location::Folder(folder));
+                window.go_in(&tab, Location::Folder(folder));
             }
         });
-        self.folder_monitor.replace(Some(monitor));
+        tab.monitor.replace(Some(monitor));
     }
 
     /// Whether files can be added to the folder, and how much room is left.
@@ -630,8 +759,9 @@ impl Window {
                 action.set_enabled(on);
             }
         };
-        enable("back", !self.back.borrow().is_empty());
-        enable("forward", !self.forward.borrow().is_empty());
+        let tab = self.tab();
+        enable("back", !tab.back.borrow().is_empty());
+        enable("forward", !tab.forward.borrow().is_empty());
         enable(
             "up",
             self.location()
@@ -663,7 +793,7 @@ impl Window {
                 Ok(_) => {
                     if let Some(parent) = file.parent() {
                         window.go(Location::Folder(parent));
-                        window.view.select_files(vec![file]);
+                        window.view().select_files(vec![file]);
                     }
                 }
                 Err(err) if err.matches(gio::IOErrorEnum::NotMounted) => {
@@ -693,7 +823,7 @@ impl Window {
                     return;
                 };
                 match result {
-                    Ok(()) => window.view.show(&target),
+                    Ok(()) => window.view().show(&target),
                     Err(err) if err.matches(gio::IOErrorEnum::FailedHandled) => window.go_back(),
                     Err(err) => window.toast(&format!("Couldn't connect: {}", err.message())),
                 }
@@ -766,17 +896,17 @@ impl Window {
     // What the window shows about itself.
 
     pub fn update_status(&self) {
-        let text = match &*self.location.borrow() {
+        let text = match self.location() {
             Location::Applications => count(self.apps.count(), "app", "apps"),
-            Location::Folder(_) if self.view.is_loading() && self.view.count() == 0 => {
+            Location::Folder(_) if self.view().is_loading() && self.view().count() == 0 => {
                 "Loading…".into()
             }
             Location::Folder(_) => {
-                let selected = self.view.selection.selection().size();
+                let selected = self.view().selection.selection().size();
                 if selected > 0 {
-                    format!("{selected} of {} selected", self.view.count())
+                    format!("{selected} of {} selected", self.view().count())
                 } else {
-                    count(self.view.count(), "item", "items")
+                    count(self.view().count(), "item", "items")
                 }
             }
         };
@@ -792,7 +922,7 @@ impl Window {
     pub fn trash_changed(&self) {
         let in_trash = self.location().folder().is_some_and(places::is_trash);
         self.banner
-            .set_revealed(in_trash && self.view.count() > 0 && !self.view.is_searching());
+            .set_revealed(in_trash && self.view().count() > 0 && !self.view().is_searching());
     }
 
     pub fn toast(&self, title: &str) {
@@ -1014,7 +1144,7 @@ impl Window {
                     );
                 }
                 // Search results do not follow their files.
-                window.view.restart_search();
+                window.view().restart_search();
                 done(&window, outcome);
             },
         );
@@ -1032,7 +1162,7 @@ impl Window {
             .cloned()
             .collect();
         if !here.is_empty() {
-            self.view.select_files(here);
+            self.view().select_files(here);
         }
     }
 
@@ -1140,7 +1270,7 @@ impl Window {
         let Some(folder) = self.location().folder().cloned() else {
             return;
         };
-        if !self.can_write.get() || self.view.is_searching() {
+        if !self.can_write.get() || self.view().is_searching() {
             return;
         }
         let clipboard = self.window.clipboard();
@@ -1185,7 +1315,7 @@ impl Window {
             is_folder,
         )
         .await;
-        self.view.focus();
+        self.view().focus();
         let Some(name) = name else {
             return;
         };
@@ -1206,14 +1336,14 @@ impl Window {
         match made {
             Ok(()) => {
                 ops::set_undo(Some(Undo::Trash(vec![file.clone()])));
-                self.view.select_files(vec![file]);
+                self.view().select_files(vec![file]);
             }
             Err(err) => self.toast(&format!("Couldn't create “{name}”: {}", err.message())),
         }
     }
 
     async fn rename(self: &Rc<Self>) {
-        let selected = self.view.selected();
+        let selected = self.view().selected();
         if selected.len() > 1 {
             self.rename_many(&selected).await;
             return;
@@ -1240,7 +1370,7 @@ impl Window {
             files::is_folder(info),
         )
         .await;
-        self.view.focus();
+        self.view().focus();
         let Some(name) = name else {
             return;
         };
@@ -1256,8 +1386,8 @@ impl Window {
                     renamed.clone(),
                     current.to_string(),
                 )])));
-                self.view.restart_search();
-                self.view.select_files(vec![renamed]);
+                self.view().restart_search();
+                self.view().select_files(vec![renamed]);
             }
             Err(err) => self.toast(&format!("Couldn't rename “{current}”: {}", err.message())),
         }
@@ -1285,7 +1415,7 @@ impl Window {
             })
             .collect();
         let pairs = rename::many(&self.window, items).await;
-        self.view.focus();
+        self.view().focus();
         if let Some(pairs) = pairs.filter(|pairs| !pairs.is_empty()) {
             self.run(Job::Rename(pairs), true, |window, outcome| {
                 window.select_created(&outcome);
@@ -1313,7 +1443,7 @@ impl Window {
 
     /// What can be done with the selected items.
     pub fn item_menu(&self) -> Option<gio::Menu> {
-        let infos = self.view.selected();
+        let infos = self.view().selected();
         let first = infos.first()?;
         let menu = gio::Menu::new();
         let section = |items: &[(&str, &str, Option<&str>)]| {
@@ -1338,6 +1468,7 @@ impl Window {
         let open = gio::Menu::new();
         open.append_item(&menu_item("Open", "win.open", None));
         if all_folders {
+            open.append_item(&menu_item("Open in New Tab", "win.open-new-tab", None));
             open.append_item(&menu_item(
                 "Open in New Window",
                 "win.open-new-window",
@@ -1357,7 +1488,7 @@ impl Window {
             with.append_section(None, &other);
             open.append_submenu(Some("Open With"), &with);
         }
-        if self.view.is_searching() {
+        if self.view().is_searching() {
             open.append_item(&menu_item(
                 "Show in Enclosing Folder",
                 "win.open-location",
@@ -1411,12 +1542,12 @@ impl Window {
         let folder = self.location().folder().cloned()?;
         let menu = gio::Menu::new();
         if places::is_trash(&folder) {
-            if self.view.count() > 0 {
+            if self.view().count() > 0 {
                 menu.append(Some("Empty Trash…"), Some("win.empty-trash"));
             }
             return (menu.n_items() > 0).then_some(menu);
         }
-        if self.view.is_searching() {
+        if self.view().is_searching() {
             menu.append_item(&menu_item(
                 "Select All",
                 "win.select-all",
@@ -1498,17 +1629,34 @@ impl Window {
         action("search", |w| {
             w.search.grab_focus();
         });
-        action("close", |w| w.window.close());
+        action("close", |w| {
+            if let Some(page) = w.tab_view.selected_page() {
+                w.tab_view.close_page(&page);
+            }
+        });
+        action("new-tab", |w| {
+            w.add_tab(w.location(), true);
+        });
+        action("open-new-tab", |w| {
+            let folders: Vec<gio::File> = w
+                .view()
+                .selected()
+                .iter()
+                .filter(|info| files::is_folder(info))
+                .filter_map(files::target)
+                .collect();
+            w.open_tabs(&folders, true);
+        });
         action("stop-search", |w| {
             w.search.set_text("");
             w.focus_items();
         });
         action("open", |w| {
-            let items = w.view.selected();
+            let items = w.view().selected();
             w.open(&items, false);
         });
         action("open-new-window", |w| {
-            let items = w.view.selected();
+            let items = w.view().selected();
             w.open(&items, true);
         });
         with_string("open-with", |w, id| {
@@ -1518,7 +1666,7 @@ impl Window {
             else {
                 return;
             };
-            let files = w.view.selected_files();
+            let files = w.view().selected_files();
             let context = gdk::Display::default().map(|display| display.app_launch_context());
             if let Err(err) = app.launch(&files, context.as_ref()) {
                 w.toast(&format!(
@@ -1529,15 +1677,15 @@ impl Window {
             }
         });
         action("open-with-other", |w| {
-            if let Some(file) = w.view.selected_files().first() {
+            if let Some(file) = w.view().selected_files().first() {
                 w.launch_file(file, true);
             }
         });
         action("open-location", |w| {
-            let files = w.view.selected_files();
+            let files = w.view().selected_files();
             if let Some(parent) = files.first().and_then(|file| file.parent()) {
                 w.go(Location::Folder(parent));
-                w.view.select_files(files);
+                w.view().select_files(files);
             }
         });
         with_string("open-place", |w, uri| {
@@ -1559,7 +1707,7 @@ impl Window {
             glib::spawn_future_local(async move { w.new_item(NewItem::Template(template)).await });
         });
         action("open-terminal", |w| {
-            let selected = w.view.selected();
+            let selected = w.view().selected();
             let folder = match selected.as_slice() {
                 [info] if files::is_folder(info) => files::target(info),
                 _ => w.location().folder().cloned(),
@@ -1568,9 +1716,9 @@ impl Window {
                 w.open_terminal(&folder);
             }
         });
-        action("zoom-in", |w| w.view.zoom(1));
-        action("zoom-out", |w| w.view.zoom(-1));
-        action("zoom-reset", |w| w.view.zoom(0));
+        action("zoom-in", |w| w.view().zoom(1));
+        action("zoom-out", |w| w.view().zoom(-1));
+        action("zoom-reset", |w| w.view().zoom(0));
         action("rename", |w| {
             let w = Rc::clone(w);
             glib::spawn_future_local(async move { w.rename().await });
@@ -1584,19 +1732,19 @@ impl Window {
             glib::spawn_future_local(async move { w.undo().await });
         });
         action("copy", |w| {
-            let files = w.view.selected_files();
+            let files = w.view().selected_files();
             if !files.is_empty() {
                 clipboard::set(&w.window.clipboard(), &files, false);
             }
         });
         action("cut", |w| {
-            let files = w.view.selected_files();
+            let files = w.view().selected_files();
             if !files.is_empty() && !files.iter().any(places::in_trash) {
                 clipboard::set(&w.window.clipboard(), &files, true);
             }
         });
         action("duplicate", |w| {
-            let files = w.view.selected_files();
+            let files = w.view().selected_files();
             if !files.is_empty() && w.can_write.get() && !files.iter().any(places::in_trash) {
                 w.run(Job::Duplicate(files), true, |window, outcome| {
                     window.select_created(&outcome)
@@ -1604,16 +1752,16 @@ impl Window {
             }
         });
         action("trash", |w| {
-            let files = w.view.selected_files();
+            let files = w.view().selected_files();
             w.trash_files(files);
         });
         action("delete", |w| {
-            let files = w.view.selected_files();
+            let files = w.view().selected_files();
             w.delete_files(files);
         });
         action("restore", |w| {
             let files: Vec<gio::File> = w
-                .view
+                .view()
                 .selected_files()
                 .into_iter()
                 .filter(places::in_trash)
@@ -1624,7 +1772,7 @@ impl Window {
         });
         action("empty-trash", |w| w.empty_trash());
         action("compress", |w| {
-            let files = w.view.selected_files();
+            let files = w.view().selected_files();
             if let Some(folder) = files.first().and_then(|file| file.parent())
                 && files.iter().all(|file| file.path().is_some())
             {
@@ -1634,11 +1782,11 @@ impl Window {
             }
         });
         action("extract", |w| {
-            let archives = w.view.selected_files();
+            let archives = w.view().selected_files();
             w.extract(archives);
         });
         action("properties", |w| {
-            let infos = w.view.selected();
+            let infos = w.view().selected();
             if !infos.is_empty() {
                 properties::show(&w.window, &infos);
                 return;
@@ -1661,12 +1809,12 @@ impl Window {
                 }
             });
         });
-        action("select-all", |w| match &*w.location.borrow() {
-            Location::Folder(_) => w.view.select_all(),
+        action("select-all", |w| match w.location() {
+            Location::Folder(_) => w.view().select_all(),
             Location::Applications => {}
         });
         action("add-bookmark", |w| {
-            if let [file] = w.view.selected_files().as_slice() {
+            if let [file] = w.view().selected_files().as_slice() {
                 sidebar::add_bookmark(file);
             }
         });
@@ -1790,6 +1938,7 @@ fn view_options() -> gio::Menu {
 fn main_menu() -> gtk::MenuButton {
     let menu = gio::Menu::new();
     let windows = gio::Menu::new();
+    windows.append_item(&menu_item("New Tab", "win.new-tab", Some("<Control>t")));
     windows.append_item(&menu_item(
         "New Window",
         "app.new-window",

@@ -719,6 +719,26 @@ impl View {
         });
         widget.add_controller(click);
 
+        // The middle button opens a folder in a tab of its own, behind this one.
+        let middle = gtk::GestureClick::builder()
+            .button(gdk::BUTTON_MIDDLE)
+            .build();
+        let weak = Rc::downgrade(self);
+        let cell_for_middle = cell.clone();
+        middle.connect_pressed(move |gesture, _, _, _| {
+            let Some(info) = cell_for_middle.upgrade().as_ref().and_then(item) else {
+                return;
+            };
+            if files::is_folder(&info)
+                && let Some(folder) = files::target(&info)
+                && let Some(window) = weak.upgrade().and_then(|view| view.window.upgrade())
+            {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                window.open_tabs(&[folder], false);
+            }
+        });
+        widget.add_controller(middle);
+
         let drag = gtk::DragSource::builder()
             .actions(gdk::DragAction::COPY | gdk::DragAction::MOVE)
             .build();

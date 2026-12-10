@@ -29,9 +29,10 @@ const APP_ID: &str = "org.kestrel.Nest";
 const IDLE: Duration = Duration::from_secs(10);
 
 /// Shortcuts that work anywhere in a window.
-const ACCELS: [(&str, &[&str]); 15] = [
+const ACCELS: [(&str, &[&str]); 16] = [
     ("app.new-window", &["<Control>n"]),
     ("win.close", &["<Control>w"]),
+    ("win.new-tab", &["<Control>t"]),
     ("win.back", &["<Alt>Left", "Back"]),
     ("win.forward", &["<Alt>Right", "Forward"]),
     ("win.up", &["<Alt>Up"]),
