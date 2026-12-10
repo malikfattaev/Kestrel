@@ -13,6 +13,7 @@ pub const ATTRIBUTES: &str = "standard::type,standard::name,standard::display-na
 standard::edit-name,standard::is-hidden,standard::is-backup,standard::is-symlink,\
 standard::size,standard::icon,standard::content-type,standard::fast-content-type,\
 standard::target-uri,time::modified,time::created,thumbnail::path-normal,thumbnail::is-valid-normal,\
+thumbnail::path-large,thumbnail::is-valid-large,\
 access::can-write,access::can-trash,access::can-rename,trash::orig-path,\
 trash::deletion-date";
 

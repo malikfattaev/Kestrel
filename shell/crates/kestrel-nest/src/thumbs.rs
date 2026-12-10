@@ -1,21 +1,54 @@
-//! Previews of pictures in place of their icons. They are made off the main thread and
-//! kept in the shared thumbnail cache (~/.cache/thumbnails), so other apps and later
-//! visits find them ready.
+//! Previews in place of icons: pictures are scaled here, videos, PDFs and other documents
+//! go through the thumbnailers installed on the system, as other file managers do. They
+//! are made off the main thread and kept in the shared thumbnail cache
+//! (~/.cache/thumbnails), so other apps and later visits find them ready.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use gtk::gdk_pixbuf::Pixbuf;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 
-/// The size made and kept, "normal" in the shared cache: an icon's size on a HiDPI screen.
-const SIZE: i32 = 128;
-/// Pictures larger than this keep their icon.
-const MAX_BYTES: i64 = 64 * 1024 * 1024;
+/// Files larger than this keep their icon.
+const MAX_BYTES: i64 = 1024 * 1024 * 1024;
+/// Pictures larger than this keep their icon: they are decoded whole.
+const MAX_PICTURE_BYTES: i64 = 64 * 1024 * 1024;
+/// A thumbnailer still busy after this long is stopped.
+const TIMEOUT: Duration = Duration::from_secs(10);
 /// How many previews stay in memory.
 const KEEP: usize = 512;
+
+/// The sizes the shared cache keeps: "normal" fits icons up to 128 pixels, "large" up to
+/// 256, which a big icon on a HiDPI screen needs.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Flavor {
+    Normal,
+    Large,
+}
+
+impl Flavor {
+    fn for_size(size: i32) -> Self {
+        if size <= 128 { Self::Normal } else { Self::Large }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::Large => "large",
+        }
+    }
+
+    fn pixels(self) -> i32 {
+        match self {
+            Self::Normal => 128,
+            Self::Large => 256,
+        }
+    }
+}
 
 /// How much a preview is needed by the one who asked for it.
 #[derive(PartialEq, Eq)]
@@ -27,53 +60,77 @@ pub enum Need {
     Now,
 }
 
+type Key = (String, u64, Flavor);
+
+/// How a preview is made: a picture is scaled, anything else goes to a thumbnailer.
+#[derive(Clone)]
+enum Maker {
+    Picture,
+    Thumbnailer(String),
+}
+
 struct Request {
-    key: (String, u64),
+    key: Key,
     path: PathBuf,
+    maker: Maker,
     cached: Option<PathBuf>,
     need: Box<dyn Fn() -> Need>,
     ready: Box<dyn FnOnce(gdk::Texture)>,
 }
 
 thread_local! {
-    static CACHE: RefCell<HashMap<(String, u64), gdk::Texture>> = RefCell::default();
-    static TYPES: HashSet<String> = Pixbuf::formats()
+    static CACHE: RefCell<HashMap<Key, gdk::Texture>> = RefCell::default();
+    /// Files no preview could be made for, not to try again.
+    static FAILED: RefCell<HashSet<Key>> = RefCell::default();
+    static PICTURES: HashSet<String> = Pixbuf::formats()
         .iter()
         .flat_map(|format| format.mime_types())
         .map(Into::into)
         .collect();
+    static THUMBNAILERS: HashMap<String, String> = thumbnailers();
     static WAITING: RefCell<VecDeque<Request>> = RefCell::default();
     static RUNNING: Cell<usize> = const { Cell::new(0) };
 }
 
-/// The preview of a picture, if it has one: at once when ready, otherwise later through
-/// `ready`, unless `need` says it is not wanted any more.
+/// The preview of a file at `size` pixels, if it has one: at once when ready, otherwise
+/// later through `ready`, unless `need` says it is not wanted any more.
 pub fn preview(
     info: &gio::FileInfo,
+    size: i32,
     need: impl Fn() -> Need + 'static,
     ready: impl FnOnce(gdk::Texture) + 'static,
 ) -> Option<gdk::Texture> {
     let file = crate::files::file(info)?;
     let path = file.path()?;
     let content_type = crate::files::content_type(info)?;
-    if info.size() > MAX_BYTES || !TYPES.with(|types| types.contains(content_type.as_str())) {
-        return None;
-    }
+    let maker = if PICTURES.with(|types| types.contains(content_type.as_str())) {
+        (info.size() <= MAX_PICTURE_BYTES).then_some(Maker::Picture)?
+    } else {
+        let exec = THUMBNAILERS.with(|all| all.get(content_type.as_str()).cloned())?;
+        (info.size() <= MAX_BYTES).then_some(Maker::Thumbnailer(exec))?
+    };
+    let flavor = Flavor::for_size(size);
     let key = (
         file.uri().into(),
         info.attribute_uint64("time::modified"),
+        flavor,
     );
     if let Some(texture) = CACHE.with_borrow(|cache| cache.get(&key).cloned()) {
         return Some(texture);
     }
+    if FAILED.with_borrow(|failed| failed.contains(&key)) {
+        return None;
+    }
+    let attribute = |name: &str| format!("thumbnail::{name}-{}", flavor.name());
     let cached = info
-        .attribute_byte_string("thumbnail::path-normal")
-        .filter(|_| info.boolean("thumbnail::is-valid-normal"))
+        .attribute_byte_string(&attribute("path"))
+        .filter(|_| info.boolean(&attribute("is-valid")))
         .map(|path| PathBuf::from(path.as_str()));
     WAITING.with_borrow_mut(|waiting| {
         waiting.push_back(Request {
             key,
             path,
+            maker,
             cached,
             need: Box::new(need),
             ready: Box::new(ready),
@@ -83,8 +140,9 @@ pub fn preview(
     None
 }
 
-/// Makes the previews waiting, a few at a time: a picture is decoded whole, so a folder
-/// of photos made all at once would take every core and a great deal of memory.
+/// Makes the previews waiting, a few at a time: a picture is decoded whole and a video
+/// needs a decoder of its own, so a folder of them made all at once would take every
+/// core and a great deal of memory.
 fn work() {
     let at_once = std::thread::available_parallelism().map_or(1, |cores| (cores.get() / 2).max(1));
     while RUNNING.get() < at_once {
@@ -100,21 +158,29 @@ fn work() {
             let Request {
                 key,
                 path,
+                maker,
                 cached,
                 ready,
                 ..
             } = request;
-            let (uri, mtime) = key.clone();
-            let made = gio::spawn_blocking(move || make(&path, &uri, mtime, cached)).await;
+            let made = {
+                let key = key.clone();
+                gio::spawn_blocking(move || make(&path, &key, &maker, cached)).await
+            };
             RUNNING.set(RUNNING.get() - 1);
-            if let Ok(Some(texture)) = made {
-                CACHE.with_borrow_mut(|cache| {
-                    if cache.len() >= KEEP {
-                        cache.clear();
-                    }
-                    cache.insert(key, texture.clone());
-                });
-                ready(texture);
+            match made {
+                Ok(Some(texture)) => {
+                    CACHE.with_borrow_mut(|cache| {
+                        if cache.len() >= KEEP {
+                            cache.clear();
+                        }
+                        cache.insert(key, texture.clone());
+                    });
+                    ready(texture);
+                }
+                _ => {
+                    FAILED.with_borrow_mut(|failed| failed.insert(key));
+                }
             }
             work();
         });
@@ -133,23 +199,124 @@ fn next() -> Option<Request> {
     })
 }
 
-fn make(path: &Path, uri: &str, mtime: u64, cached: Option<PathBuf>) -> Option<gdk::Texture> {
+fn make(path: &Path, key: &Key, maker: &Maker, cached: Option<PathBuf>) -> Option<gdk::Texture> {
     if let Some(texture) = cached.and_then(|cached| gdk::Texture::from_filename(cached).ok()) {
         return Some(texture);
     }
-    let pixbuf = Pixbuf::from_file_at_scale(path, SIZE, SIZE, true).ok()?;
+    let (uri, mtime, flavor) = key;
+    let pixels = flavor.pixels();
+    let pixbuf = match maker {
+        Maker::Picture => Pixbuf::from_file_at_scale(path, pixels, pixels, true).ok()?,
+        Maker::Thumbnailer(exec) => run_thumbnailer(exec, path, uri, pixels)?,
+    };
     let pixbuf = pixbuf.apply_embedded_orientation().unwrap_or(pixbuf);
-    store(&pixbuf, path, uri, mtime);
+    store(&pixbuf, path, uri, *mtime, *flavor);
     Some(gdk::Texture::for_pixbuf(&pixbuf))
 }
 
-/// Saves a preview where the freedesktop.org thumbnail spec says, unless the picture is a
+/// Runs a thumbnailer, as its .thumbnailer file says, into a scratch file.
+fn run_thumbnailer(exec: &str, path: &Path, uri: &str, pixels: i32) -> Option<Pixbuf> {
+    static MADE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let made = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let output = glib::tmp_dir().join(format!("nest-thumbnail-{}-{made}.png", std::process::id()));
+    let argv: Vec<String> = glib::shell_parse_argv(exec)
+        .ok()?
+        .iter()
+        .map(|arg| {
+            let arg = arg.to_string_lossy();
+            let mut expanded = String::new();
+            let mut chars = arg.chars();
+            while let Some(c) = chars.next() {
+                if c != '%' {
+                    expanded.push(c);
+                    continue;
+                }
+                match chars.next() {
+                    Some('i') => expanded.push_str(&path.to_string_lossy()),
+                    Some('u') => expanded.push_str(uri),
+                    Some('o') => expanded.push_str(&output.to_string_lossy()),
+                    Some('s') => expanded.push_str(&pixels.to_string()),
+                    Some('%') => expanded.push('%'),
+                    _ => {}
+                }
+            }
+            expanded
+        })
+        .collect();
+    let (program, args) = argv.split_first()?;
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let started = Instant::now();
+    let finished = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status.success(),
+            Ok(None) if started.elapsed() < TIMEOUT => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break false;
+            }
+        }
+    };
+    let pixbuf = finished
+        .then(|| Pixbuf::from_file_at_scale(&output, pixels, pixels, true).ok())
+        .flatten();
+    let _ = std::fs::remove_file(&output);
+    pixbuf
+}
+
+/// The installed thumbnailers by the types they take. Those in the user's own data
+/// folder come before the system's, as the freedesktop.org spec has it.
+fn thumbnailers() -> HashMap<String, String> {
+    let mut all = HashMap::new();
+    let folders = std::iter::once(glib::user_data_dir()).chain(glib::system_data_dirs());
+    for folder in folders {
+        let Ok(entries) = std::fs::read_dir(folder.join("thumbnailers")) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let file = glib::KeyFile::new();
+            if file
+                .load_from_file(entry.path(), glib::KeyFileFlags::NONE)
+                .is_err()
+            {
+                continue;
+            }
+            const GROUP: &str = "Thumbnailer Entry";
+            let installed = file
+                .string(GROUP, "TryExec")
+                .map_or(true, |program| glib::find_program_in_path(program).is_some());
+            let (Ok(exec), Ok(types)) = (file.string(GROUP, "Exec"), file.string_list(GROUP, "MimeType"))
+            else {
+                continue;
+            };
+            if !installed {
+                continue;
+            }
+            for content_type in types {
+                all.entry(content_type.to_string())
+                    .or_insert_with(|| exec.to_string());
+            }
+        }
+    }
+    all
+}
+
+/// Saves a preview where the freedesktop.org thumbnail spec says, unless the file is a
 /// preview itself.
-fn store(pixbuf: &Pixbuf, path: &Path, uri: &str, mtime: u64) {
-    let folder = glib::user_cache_dir().join("thumbnails").join("normal");
-    if path.starts_with(glib::user_cache_dir().join("thumbnails")) {
+fn store(pixbuf: &Pixbuf, path: &Path, uri: &str, mtime: u64, flavor: Flavor) {
+    let cache = glib::user_cache_dir().join("thumbnails");
+    if path.starts_with(&cache) {
         return;
     }
+    let folder = cache.join(flavor.name());
     if std::fs::create_dir_all(&folder).is_err() {
         return;
     }

@@ -804,7 +804,8 @@ impl View {
                 image.set_paintable(Some(&texture));
             }
         };
-        match crate::thumbs::preview(info, need, ready) {
+        let size = image.pixel_size() * image.scale_factor();
+        match crate::thumbs::preview(info, size, need, ready) {
             Some(texture) => image.set_paintable(Some(&texture)),
             None => image.set_from_gicon(
                 &info
