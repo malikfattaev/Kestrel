@@ -82,7 +82,6 @@ pub fn widget() -> gtk::MenuButton {
             let icon = icon_for(volume, muted);
             button.set_icon_name(icon);
             mute.set_icon_name(icon);
-            button.set_tooltip_text(Some(&format!("Volume {}%", (volume * 100.0).round())));
             syncing.set(true);
             slider.set_value(volume * 100.0);
             syncing.set(false);

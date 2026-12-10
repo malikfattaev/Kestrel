@@ -56,13 +56,11 @@ pub fn widget() -> gtk::MenuButton {
             Some(link) => {
                 let (kind, icon) = kind(&link.name);
                 button.set_icon_name(icon);
-                button.set_tooltip_text(Some(&format!("Connected · {kind}")));
                 title.set_text(&format!("Connected · {kind}"));
                 detail.set_text(&format!("{}  ·  {}", link.address, link.name));
             }
             None => {
                 button.set_icon_name("network-offline-symbolic");
-                button.set_tooltip_text(Some("Offline"));
                 title.set_text("Not connected");
                 detail.set_text("No network connection");
             }

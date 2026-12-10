@@ -53,7 +53,6 @@ pub fn button(chosen: impl Fn() + 'static) -> MenuButton {
 
     let button = MenuButton::builder()
         .icon_name("system-shutdown-symbolic")
-        .tooltip_text("Power")
         .direction(ArrowType::Up)
         .popover(&popover)
         .build();

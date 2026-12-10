@@ -19,7 +19,7 @@ const START_MENU: &str = "start-menu";
 pub fn button(taskbar: &ApplicationWindow) -> Button {
     let icon = Image::from_icon_name(ICON);
     icon.set_pixel_size(ICON_SIZE);
-    let button = Button::builder().child(&icon).tooltip_text("Start").build();
+    let button = Button::builder().child(&icon).build();
     button.add_css_class("start");
 
     let bus = match gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) {

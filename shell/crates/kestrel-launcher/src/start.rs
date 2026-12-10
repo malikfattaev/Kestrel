@@ -77,7 +77,6 @@ impl StartMenu {
 
         let settings = Button::builder()
             .icon_name("emblem-system-symbolic")
-            .tooltip_text("Settings")
             .build();
         settings.add_css_class("start-action");
         let spacer = GBox::new(Orientation::Horizontal, 0);
@@ -329,7 +328,6 @@ fn tile(app: &DesktopAppInfo) -> GBox {
     name.add_css_class("start-tile-name");
     let tile = GBox::new(Orientation::Vertical, 6);
     tile.add_css_class("start-tile");
-    tile.set_tooltip_text(Some(&app.display_name()));
     tile.append(&kestrel_style::app_icon(app, ICON_SIZE));
     tile.append(&name);
     tile

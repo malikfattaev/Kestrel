@@ -57,11 +57,8 @@ fn calendar() -> GBox {
     let title = Label::builder().xalign(0.0).hexpand(true).build();
     title.add_css_class("calendar-title");
 
-    let step = |icon: &str, tooltip: &str, months: i32| {
-        let button = Button::builder()
-            .icon_name(icon)
-            .tooltip_text(tooltip)
-            .build();
+    let step = |icon: &str, months: i32| {
+        let button = Button::builder().icon_name(icon).build();
         button.add_css_class("calendar-step");
         button.connect_clicked(glib::clone!(
             #[weak]
@@ -78,8 +75,8 @@ fn calendar() -> GBox {
     let header = GBox::new(Orientation::Horizontal, 2);
     header.add_css_class("calendar-header");
     header.append(&title);
-    header.append(&step("kestrel-chevron-left-symbolic", "Previous Month", -1));
-    header.append(&step("kestrel-chevron-right-symbolic", "Next Month", 1));
+    header.append(&step("kestrel-chevron-left-symbolic", -1));
+    header.append(&step("kestrel-chevron-right-symbolic", 1));
 
     let update_title = glib::clone!(
         #[weak]

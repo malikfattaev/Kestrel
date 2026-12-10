@@ -161,10 +161,7 @@ impl Apps {
         content.append(&icon);
         content.append(&indicator);
 
-        let button = Button::builder()
-            .child(&content)
-            .tooltip_text(app.display_name())
-            .build();
+        let button = Button::builder().child(&content).build();
         button.add_css_class("app-button");
         button.connect_clicked(glib::clone!(
             #[weak(rename_to = apps)]
