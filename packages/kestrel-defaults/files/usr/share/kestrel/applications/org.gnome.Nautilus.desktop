@@ -1,0 +1,20 @@
+# Kestrel's file manager is Nautilus under its own name and icon. The session puts
+# /usr/share/kestrel first in XDG_DATA_DIRS, so this entry replaces Nautilus's own.
+[Desktop Entry]
+Name=Nest
+Comment=Access and organize files
+Keywords=files;folder;manager;explore;disk;filesystem;nautilus;finder;explorer;
+Exec=nautilus --new-window %U
+Icon=kestrel-nest
+Terminal=false
+Type=Application
+DBusActivatable=true
+StartupNotify=true
+Categories=GNOME;GTK;Utility;Core;FileManager;
+MimeType=inode/directory;application/x-7z-compressed;application/x-7z-compressed-tar;application/x-bzip;application/x-bzip-compressed-tar;application/x-compress;application/x-compressed-tar;application/x-cpio;application/x-gzip;application/x-lha;application/x-lzip;application/x-lzip-compressed-tar;application/x-lzma;application/x-lzma-compressed-tar;application/x-tar;application/x-tarz;application/x-xar;application/x-xz;application/x-xz-compressed-tar;application/zip;application/gzip;application/bzip2;application/x-bzip2-compressed-tar;application/vnd.rar;application/zstd;application/x-zstd-compressed-tar
+X-GNOME-UsesNotifications=true
+Actions=new-window;
+
+[Desktop Action new-window]
+Name=New Window
+Exec=nautilus --new-window

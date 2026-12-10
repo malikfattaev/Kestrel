@@ -11,8 +11,6 @@ pub const TASKBAR_MARGIN: i32 = 8;
 pub const TASKBAR_WINDOW_GAP: i32 = 3;
 
 const CSS: &str = include_str!("style.css");
-/// Apps whose own icon reads poorly in the shell, and the icon shown instead.
-const ICON_OVERRIDES: &[(&str, &str)] = &[("org.gnome.Nautilus.desktop", "folder-blue")];
 
 /// Installs the Kestrel stylesheet for the whole process.
 pub fn load() {
@@ -27,19 +25,12 @@ pub fn load() {
     }
 }
 
-/// An app's icon as the shell shows it, `size` pixels wide.
+/// An app's icon, `size` pixels wide, or a generic one when the app has none.
 pub fn app_icon(app: &impl IsA<gio::AppInfo>, size: i32) -> Image {
-    let id = app.id();
-    let image = match ICON_OVERRIDES
-        .iter()
-        .find(|(app, _)| id.as_deref() == Some(*app))
-    {
-        Some((_, name)) => Image::from_icon_name(name),
-        None => app.icon().map_or_else(
-            || Image::from_icon_name("application-x-executable"),
-            |icon| Image::from_gicon(&icon),
-        ),
-    };
+    let image = app.icon().map_or_else(
+        || Image::from_icon_name("application-x-executable"),
+        |icon| Image::from_gicon(&icon),
+    );
     image.set_pixel_size(size);
     image
 }

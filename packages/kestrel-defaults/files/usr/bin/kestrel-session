@@ -4,6 +4,8 @@
 # during a session (an update) cannot change what the running session does next.
 {
 export XDG_CURRENT_DESKTOP=Kestrel
+# Kestrel's own app entries (such as Nest, the file manager) come before the system's.
+export XDG_DATA_DIRS="/usr/share/kestrel:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
 
 # In a virtual machine GTK's GPU renderer waits about 0.4 s on every new window while the
 # host compiles its shaders; drawing on the CPU opens windows and menus twice as fast.
