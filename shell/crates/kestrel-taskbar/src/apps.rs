@@ -1,5 +1,5 @@
 //! Apps in the middle of the taskbar: the pinned ones, then any other app with an open
-//! window, as on Windows. Right-click lists the app's own actions, such as New Window, and
+//! window, as on Windows; the file manager's windows belong to the start button. Right-click lists the app's own actions, such as New Window, and
 //! pins or unpins it.
 
 use std::cell::RefCell;
@@ -12,6 +12,7 @@ use gtk::{
     gio, glib,
 };
 
+use crate::start;
 use crate::windows::Windows;
 
 const SCHEMA: &str = "org.kestrel.taskbar";
@@ -75,8 +76,10 @@ fn settings() -> Option<gio::Settings> {
 }
 
 impl Apps {
-    /// The apps to show: pinned ones first, then unpinned apps with an open window.
+    /// The apps to show: pinned ones first, then unpinned apps with an open window, except
+    /// the file manager.
     fn list(&self) -> Vec<(DesktopAppInfo, bool)> {
+        let file_manager = start::file_manager();
         let mut list: Vec<(DesktopAppInfo, bool)> = self
             .settings
             .strv(PINNED_KEY)
@@ -87,6 +90,12 @@ impl Apps {
         if let Some(windows) = &self.windows {
             for app_id in windows.app_ids() {
                 if list.iter().any(|(app, _)| owns(app, &app_id)) {
+                    continue;
+                }
+                if file_manager
+                    .as_ref()
+                    .is_some_and(|file_manager| owns(file_manager, &app_id))
+                {
                     continue;
                 }
                 if let Some(app) = app_for_window(&app_id) {
@@ -264,7 +273,7 @@ fn set_class(button: &Button, class: &str, on: bool) {
 }
 
 /// Tells the launched app which display to open on and gives it the activation token.
-fn launch_context() -> gio::AppLaunchContext {
+pub(crate) fn launch_context() -> gio::AppLaunchContext {
     gdk::Display::default().map_or_else(gio::AppLaunchContext::new, |display| {
         display.app_launch_context().upcast()
     })
@@ -275,7 +284,7 @@ fn app_id(app: &DesktopAppInfo) -> String {
 }
 
 /// Whether a window with this Wayland app id belongs to the app.
-fn owns(app: &DesktopAppInfo, window_app_id: &str) -> bool {
+pub(crate) fn owns(app: &DesktopAppInfo, window_app_id: &str) -> bool {
     app_id(app).strip_suffix(".desktop") == Some(window_app_id)
         || app.startup_wm_class().as_deref() == Some(window_app_id)
 }

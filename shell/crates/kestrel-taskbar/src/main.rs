@@ -62,7 +62,7 @@ fn build(app: &Application) {
     bar.set_margin_bottom(SCREEN_MARGIN);
     bar.set_margin_start(SCREEN_MARGIN);
     bar.set_margin_end(SCREEN_MARGIN);
-    bar.set_start_widget(Some(&start::button()));
+    bar.set_start_widget(Some(&start::button(windows.clone())));
     bar.set_center_widget(Some(&apps::widget(windows)));
     bar.set_end_widget(Some(&tray));
 

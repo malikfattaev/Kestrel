@@ -1,21 +1,41 @@
-//! The start button at the left end of the taskbar: opens the file manager at home.
+//! The start button at the left end of the taskbar. It stands for the file manager: it
+//! switches to the file manager's window, minimizes it if already in front, or opens home.
 
+use std::rc::Rc;
+
+use gio_unix::DesktopAppInfo;
 use gtk::prelude::*;
-use gtk::{Button, Image, gdk, gio, glib};
+use gtk::{Button, Image, gio, glib};
+
+use crate::apps::{launch_context, owns};
+use crate::windows::Windows;
 
 const ICON: &str = "kestrel-start";
 const ICON_SIZE: i32 = 24;
 
-pub fn button() -> Button {
+/// The app that opens folders.
+pub fn file_manager() -> Option<DesktopAppInfo> {
+    gio::AppInfo::default_for_type("inode/directory", false)?
+        .downcast::<DesktopAppInfo>()
+        .ok()
+}
+
+pub fn button(windows: Option<Rc<Windows>>) -> Button {
     let icon = Image::from_icon_name(ICON);
     icon.set_pixel_size(ICON_SIZE);
 
     let button = Button::builder().child(&icon).tooltip_text("Files").build();
     button.add_css_class("start");
-    button.connect_clicked(|_| {
+    button.connect_clicked(move |_| {
+        let file_manager = file_manager();
+        if let (Some(windows), Some(file_manager)) = (&windows, &file_manager)
+            && windows.toggle(|window| owns(file_manager, window))
+        {
+            return;
+        }
         let home = gio::File::for_path(glib::home_dir());
-        let context = gdk::Display::default().map(|display| display.app_launch_context());
-        if let Err(err) = gio::AppInfo::launch_default_for_uri(&home.uri(), context.as_ref()) {
+        if let Err(err) = gio::AppInfo::launch_default_for_uri(&home.uri(), Some(&launch_context()))
+        {
             eprintln!("kestrel-taskbar: cannot open the file manager: {err}");
         }
     });
