@@ -12,6 +12,7 @@ mod ops;
 mod pathbar;
 mod places;
 mod properties;
+mod rename;
 mod search;
 mod sidebar;
 mod thumbs;

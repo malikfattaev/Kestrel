@@ -16,7 +16,7 @@ use crate::pathbar::{self, PathBar};
 use crate::places::{self, Location};
 use crate::sidebar::{self, Sidebar};
 use crate::view::View;
-use crate::{clipboard, dialogs, properties};
+use crate::{clipboard, dialogs, properties, rename};
 
 const SCHEMA: &str = "org.kestrel.Nest";
 /// How often the progress of operations refreshes.
@@ -1214,6 +1214,10 @@ impl Window {
 
     async fn rename(self: &Rc<Self>) {
         let selected = self.view.selected();
+        if selected.len() > 1 {
+            self.rename_many(&selected).await;
+            return;
+        }
         let [info] = selected.as_slice() else {
             return;
         };
@@ -1248,14 +1252,44 @@ impl Window {
             .await
         {
             Ok(renamed) => {
-                ops::set_undo(Some(Undo::Rename {
-                    file: renamed.clone(),
-                    name: current.to_string(),
-                }));
+                ops::set_undo(Some(Undo::Rename(vec![(
+                    renamed.clone(),
+                    current.to_string(),
+                )])));
                 self.view.restart_search();
                 self.view.select_files(vec![renamed]);
             }
             Err(err) => self.toast(&format!("Couldn't rename “{current}”: {}", err.message())),
+        }
+    }
+
+    async fn rename_many(self: &Rc<Self>, selected: &[gio::FileInfo]) {
+        if selected
+            .iter()
+            .filter_map(files::file)
+            .any(|file| places::in_trash(&file))
+        {
+            return;
+        }
+        let items = selected
+            .iter()
+            .filter_map(|info| {
+                Some(rename::Item {
+                    file: files::file(info)?,
+                    name: info
+                        .attribute_string("standard::edit-name")
+                        .unwrap_or_else(|| info.display_name())
+                        .into(),
+                    is_folder: files::is_folder(info),
+                })
+            })
+            .collect();
+        let pairs = rename::many(&self.window, items).await;
+        self.view.focus();
+        if let Some(pairs) = pairs.filter(|pairs| !pairs.is_empty()) {
+            self.run(Job::Rename(pairs), true, |window, outcome| {
+                window.select_created(&outcome);
+            });
         }
     }
 
@@ -1271,18 +1305,7 @@ impl Window {
             Undo::Untrash(files) => self.run(Job::Untrash(files), false, select),
             Undo::MoveBack(pairs) => self.run(Job::MoveBack(pairs), false, select),
             Undo::Trash(files) => self.run(Job::Trash(files), false, |_, _| {}),
-            Undo::Rename { file, name } => {
-                match file
-                    .set_display_name_future(&name, glib::Priority::DEFAULT)
-                    .await
-                {
-                    Ok(renamed) => {
-                        self.view.restart_search();
-                        self.view.select_files(vec![renamed]);
-                    }
-                    Err(err) => self.toast(&format!("Couldn't undo the rename: {}", err.message())),
-                }
-            }
+            Undo::Rename(pairs) => self.run(Job::Rename(pairs), false, select),
         }
     }
 
@@ -1348,9 +1371,7 @@ impl Window {
             ("Copy", "win.copy", Some("<Control>c")),
             ("Duplicate", "win.duplicate", Some("<Control>d")),
         ];
-        if single {
-            edit.push(("Rename…", "win.rename", Some("F2")));
-        }
+        edit.push(("Rename…", "win.rename", Some("F2")));
         menu.append_section(None, &section(&edit));
 
         let local = infos

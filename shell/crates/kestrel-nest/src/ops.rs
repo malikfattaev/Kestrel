@@ -47,6 +47,8 @@ pub enum Job {
         files: Vec<gio::File>,
         folder: gio::File,
     },
+    /// Files and the names they get.
+    Rename(Vec<(gio::File, String)>),
 }
 
 impl Job {
@@ -70,6 +72,7 @@ impl Job {
                 format!("Extracting {}", items(std::slice::from_ref(archive)))
             }
             Self::Compress { files, .. } => format!("Compressing {}", items(files)),
+            Self::Rename(pairs) => format!("Renaming {} items", pairs.len()),
         }
     }
 }
@@ -80,10 +83,8 @@ pub enum Undo {
     MoveBack(Vec<(gio::File, gio::File)>),
     /// Moves what the operation made to the Trash.
     Trash(Vec<gio::File>),
-    Rename {
-        file: gio::File,
-        name: String,
-    },
+    /// Files and the names they had.
+    Rename(Vec<(gio::File, String)>),
 }
 
 #[derive(Default)]
@@ -351,12 +352,18 @@ impl Worker {
                 outcome.created.extend(self.compress(&files, &folder));
                 outcome.undo = Some(Undo::Trash(outcome.created.clone()));
             }
+            Job::Rename(pairs) => {
+                let renamed = self.rename(&pairs);
+                outcome.created = renamed.iter().map(|(file, _)| file.clone()).collect();
+                outcome.undo = Some(Undo::Rename(renamed));
+            }
         }
         outcome.cancelled = self.cancelled();
         if self.lossy
             || outcome.cancelled
             || matches!(&outcome.undo, Some(Undo::Trash(files) | Undo::Untrash(files)) if files.is_empty())
             || matches!(&outcome.undo, Some(Undo::MoveBack(pairs)) if pairs.is_empty())
+            || matches!(&outcome.undo, Some(Undo::Rename(pairs)) if pairs.is_empty())
         {
             outcome.undo = None;
         }
@@ -855,6 +862,41 @@ impl Worker {
                 None
             }
         }
+    }
+
+    /// Renames files; returns each renamed file with the name it had. Each takes a passing
+    /// name first, so names traded among the files do not clash.
+    fn rename(&mut self, pairs: &[(gio::File, String)]) -> Vec<(gio::File, String)> {
+        self.total = pairs.len() as u64;
+        let mut passing = Vec::new();
+        for (i, (file, name)) in pairs.iter().enumerate() {
+            if self.cancelled() {
+                break;
+            }
+            let before = display(file);
+            match file.set_display_name(
+                &format!(".nest-renaming-{}-{i}", std::process::id()),
+                Some(&self.cancellable),
+            ) {
+                Ok(moved) => passing.push((moved, before, name.clone())),
+                Err(err) => self.fail("rename", file, &err),
+            }
+        }
+        let mut renamed = Vec::new();
+        for (moved, before, name) in passing {
+            match moved.set_display_name(&name, gio::Cancellable::NONE) {
+                Ok(file) => renamed.push((file, before)),
+                Err(err) => {
+                    self.errors
+                        .push(format!("Couldn't rename “{before}”: {}", err.message()));
+                    let _ = moved.set_display_name(&before, gio::Cancellable::NONE);
+                }
+            }
+            self.done += 1;
+            let (done, total) = (self.done, self.total);
+            self.report(|| format!("{done} of {total} items"));
+        }
+        renamed
     }
 
     /// Compresses files into a ZIP archive in `folder`.
