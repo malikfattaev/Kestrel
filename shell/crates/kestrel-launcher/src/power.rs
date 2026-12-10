@@ -1,4 +1,4 @@
-//! The power button in the start menu: log out, restart, shut down.
+//! The power button in the start menu: lock, sleep, log out, restart, shut down.
 
 use std::ffi::OsStr;
 use std::rc::Rc;
@@ -6,7 +6,13 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use gtk::{ArrowType, Box as GBox, Button, Image, Label, MenuButton, Orientation, Popover, gio};
 
-const CHOICES: [(&str, &str, &[&str]); 3] = [
+const CHOICES: [(&str, &str, &[&str]); 5] = [
+    ("Lock", "system-lock-screen-symbolic", &["kestrel-lock"]),
+    (
+        "Sleep",
+        "weather-clear-night-symbolic",
+        &["systemctl", "suspend"],
+    ),
     (
         "Log Out",
         "system-log-out-symbolic",
@@ -31,7 +37,8 @@ pub fn button(chosen: impl Fn() + 'static) -> MenuButton {
     let chosen = Rc::new(chosen);
 
     for (i, (label, icon, command)) in CHOICES.into_iter().enumerate() {
-        if i == 1 {
+        // Staying in the session, leaving it, turning the computer off.
+        if i == 2 || i == 3 {
             content.append(&gtk::Separator::new(Orientation::Horizontal));
         }
         let row = GBox::new(Orientation::Horizontal, 10);
