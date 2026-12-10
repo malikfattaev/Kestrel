@@ -1,7 +1,7 @@
 //! Time and date at the right end of the taskbar; a calendar opens on click.
 
 use gtk::prelude::*;
-use gtk::{ArrowType, Box as GBox, Calendar, Label, MenuButton, Orientation, Popover, glib};
+use gtk::{Align, ArrowType, Box as GBox, Calendar, Label, MenuButton, Orientation, Popover, glib};
 
 pub fn widget() -> MenuButton {
     let time = Label::new(None);
@@ -10,6 +10,8 @@ pub fn widget() -> MenuButton {
     date.add_css_class("clock-date");
 
     let content = GBox::new(Orientation::Vertical, 0);
+    // The button is as tall as the taskbar; keep the two lines in its middle.
+    content.set_valign(Align::Center);
     content.append(&time);
     content.append(&date);
 

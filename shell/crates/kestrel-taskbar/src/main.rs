@@ -52,8 +52,8 @@ fn build(app: &Application) {
     tray.add_css_class("tray");
     tray.append(&network::widget());
     tray.append(&sound::widget());
-    tray.append(&clock::widget());
     tray.append(&power::widget());
+    tray.append(&clock::widget());
 
     let bar = CenterBox::new();
     bar.add_css_class("taskbar");
