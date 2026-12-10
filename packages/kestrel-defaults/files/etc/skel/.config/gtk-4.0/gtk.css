@@ -12,6 +12,11 @@ windowcontrols {
   border-spacing: 8px;
 }
 
+/* Like macOS, the lights sit as far from the window's left edge as from its top. */
+windowcontrols.start {
+  margin-left: 10px;
+}
+
 windowcontrols > button {
   background: none;
   border: none;
