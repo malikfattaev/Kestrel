@@ -82,10 +82,28 @@ pub fn show(parent: &impl IsA<gtk::Widget>, infos: &[gio::FileInfo]) {
     {
         content.append(&opens_with);
     }
+    let toasts = adw::ToastOverlay::new();
+    if single
+        && let Some(file) = files::file(first).filter(|file| file.path().is_some())
+    {
+        let permissions = adw::PreferencesGroup::builder()
+            .title("Permissions")
+            .visible(false)
+            .build();
+        content.append(&permissions);
+        show_permissions(file, files::is_folder(first), permissions, toasts.clone());
+    }
 
     let view = adw::ToolbarView::new();
     view.add_top_bar(&adw::HeaderBar::new());
-    view.set_content(Some(&content));
+    // A small window shows the rest by scrolling.
+    let scroller = gtk::ScrolledWindow::builder()
+        .child(&content)
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_height(true)
+        .build();
+    toasts.set_child(Some(&scroller));
+    view.set_content(Some(&toasts));
     let dialog = adw::Dialog::builder()
         .title("Properties")
         .content_width(380)
@@ -162,6 +180,145 @@ fn measure(
     progress(totals);
 }
 
+/// Who may read and change the item, editable by its owner.
+fn show_permissions(
+    file: gio::File,
+    is_folder: bool,
+    group: adw::PreferencesGroup,
+    toasts: adw::ToastOverlay,
+) {
+    glib::spawn_future_local(async move {
+        let Ok(info) = file
+            .query_info_future(
+                "unix::mode,owner::user,owner::group",
+                gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
+                glib::Priority::DEFAULT,
+            )
+            .await
+        else {
+            return;
+        };
+        if !info.has_attribute("unix::mode") {
+            return;
+        }
+        let mode = Rc::new(Cell::new(info.attribute_uint32("unix::mode")));
+        let user = info.attribute_string("owner::user").unwrap_or_default();
+        let owned = user.as_str() == glib::user_name().to_string_lossy();
+        // Writes the mode, or puts the switches back as they were.
+        let apply = {
+            let mode = Rc::clone(&mode);
+            let file = file.clone();
+            move |new: u32| -> bool {
+                let set = file.set_attribute_uint32(
+                    "unix::mode",
+                    new,
+                    gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
+                    gio::Cancellable::NONE,
+                );
+                match set {
+                    Ok(()) => {
+                        mode.set(new);
+                        true
+                    }
+                    Err(err) => {
+                        toasts.add_toast(adw::Toast::new(&format!(
+                            "Couldn't change the permissions: {}",
+                            err.message()
+                        )));
+                        false
+                    }
+                }
+            }
+        };
+        let apply = Rc::new(apply);
+        let levels = ["None", "Read Only", "Read & Write"];
+        let classes = [
+            (format!("Owner ({user})"), 6),
+            (
+                format!(
+                    "Group ({})",
+                    info.attribute_string("owner::group").unwrap_or_default()
+                ),
+                3,
+            ),
+            ("Others".to_owned(), 0),
+        ];
+        for (title, shift) in classes {
+            let row = adw::ComboRow::builder()
+                .title(title)
+                .model(&gtk::StringList::new(&levels))
+                .selected(level(mode.get(), shift))
+                .sensitive(owned)
+                .build();
+            let mode = Rc::clone(&mode);
+            let apply = Rc::clone(&apply);
+            row.connect_selected_notify(move |row| {
+                let current = mode.get();
+                if row.selected() == level(current, shift) {
+                    return;
+                }
+                if !apply(with_level(current, shift, row.selected(), is_folder)) {
+                    row.set_selected(level(mode.get(), shift));
+                }
+            });
+            group.add(&row);
+        }
+        if !is_folder {
+            let row = adw::SwitchRow::builder()
+                .title("Run as a Program")
+                .active(mode.get() & 0o100 != 0)
+                .sensitive(owned)
+                .build();
+            let mode = Rc::clone(&mode);
+            row.connect_active_notify(move |row| {
+                let current = mode.get();
+                if row.is_active() == (current & 0o100 != 0) {
+                    return;
+                }
+                // Everyone who may read it may run it.
+                let readers = (current & 0o444) >> 2;
+                let new = if row.is_active() {
+                    current | readers
+                } else {
+                    current & !0o111
+                };
+                if !apply(new) {
+                    row.set_active(mode.get() & 0o100 != 0);
+                }
+            });
+            group.add(&row);
+        }
+        if !owned {
+            group.set_description(Some("Only the owner can change these."));
+        }
+        group.set_visible(true);
+    });
+}
+
+/// How far one class (owner, group or others, by `shift`) may go: none, read or write.
+fn level(mode: u32, shift: u32) -> u32 {
+    let bits = (mode >> shift) & 0o7;
+    match (bits & 0o4 != 0, bits & 0o2 != 0) {
+        (true, true) => 2,
+        (true, false) => 1,
+        _ => 0,
+    }
+}
+
+/// The mode with one class set to a level. Folders open with the right to read them; a
+/// file keeps whether it runs.
+fn with_level(mode: u32, shift: u32, level: u32, is_folder: bool) -> u32 {
+    let runs = mode & (0o1 << shift);
+    let bits = match (level, is_folder) {
+        (0, _) => 0,
+        (1, true) => 0o5,
+        (_, true) => 0o7,
+        (1, false) => 0o4 | (runs >> shift),
+        (_, false) => 0o6 | (runs >> shift),
+    };
+    (mode & !(0o7 << shift)) | (bits << shift)
+}
+
 /// Picks the app that opens files of this kind.
 fn opens_with(info: &gio::FileInfo) -> Option<adw::PreferencesGroup> {
     let content_type = files::content_type(info)?;
@@ -203,4 +360,20 @@ fn opens_with(info: &gio::FileInfo) -> Option<adw::PreferencesGroup> {
     let group = adw::PreferencesGroup::new();
     group.add(&row);
     Some(group)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{level, with_level};
+
+    #[test]
+    fn reads_and_sets_levels() {
+        assert_eq!(level(0o100644, 6), 2);
+        assert_eq!(level(0o100644, 3), 1);
+        assert_eq!(level(0o100640, 0), 0);
+        assert_eq!(with_level(0o100644, 3, 0, false), 0o100604);
+        assert_eq!(with_level(0o100755, 0, 2, false), 0o100757);
+        assert_eq!(with_level(0o40755, 3, 2, true), 0o40775);
+        assert_eq!(with_level(0o40700, 0, 1, true), 0o40705);
+    }
 }
